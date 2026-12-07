@@ -1,0 +1,7 @@
+/git-coworktree
+/bin/
+/dist/
+*.md
+!README.md
+!SKILL.md
+docs/
