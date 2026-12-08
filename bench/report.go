@@ -114,41 +114,115 @@ func findSide(sides []SideResult, name string) (SideResult, bool) {
 	return SideResult{}, false
 }
 
-func verdict(r Report) string {
-	ours, ok := findSide(r.Sides, "ours")
-	if !ok || ours.NotRun || len(ours.Samples) == 0 {
-		return "Verdict: inconclusive (ours not run)."
+func secondsRange(samples []RunSample) (time.Duration, time.Duration, bool) {
+	if len(samples) == 0 {
+		return 0, 0, false
+	}
+	lo := samples[0].Seconds
+	hi := samples[0].Seconds
+	for _, s := range samples {
+		if lo > s.Seconds {
+			lo = s.Seconds
+		}
+		if s.Seconds > hi {
+			hi = s.Seconds
+		}
+	}
+	return lo, hi, true
+}
+
+func dfRange(samples []RunSample) (int64, int64, bool) {
+	if len(samples) == 0 {
+		return 0, 0, false
+	}
+	lo := samples[0].DFBytes
+	hi := samples[0].DFBytes
+	for _, s := range samples {
+		if lo > s.DFBytes {
+			lo = s.DFBytes
+		}
+		if s.DFBytes > hi {
+			hi = s.DFBytes
+		}
+	}
+	return lo, hi, true
+}
+
+func mb(bytes int64) float64 {
+	return float64(bytes) / 1048576
+}
+
+func dfCell(samples []RunSample) string {
+	med, ok := medianDF(samples)
+	if !ok {
+		return "-"
+	}
+	lo, hi, _ := dfRange(samples)
+	return fmt.Sprintf("%.1f (%.1f-%.1f)", mb(med), mb(lo), mb(hi))
+}
+
+func claimBlocker(ours SideResult, found bool) string {
+	if !found || ours.NotRun || len(ours.Samples) == 0 {
+		return "ours not run"
 	}
 	if ours.Errors > 0 {
-		return "Verdict: inconclusive (our error count is above zero)."
+		return "our error count is above zero"
 	}
-	native, ok := findSide(r.Sides, "native")
-	if ok && len(native.Samples) > 0 {
-		oursLo := ours.Samples[0].Seconds
-		oursHi := ours.Samples[0].Seconds
-		for _, s := range ours.Samples {
-			if oursLo > s.Seconds {
-				oursLo = s.Seconds
-			}
-			if s.Seconds > oursHi {
-				oursHi = s.Seconds
-			}
-		}
-		nativeLo := native.Samples[0].Seconds
-		nativeHi := native.Samples[0].Seconds
-		for _, s := range native.Samples {
-			if nativeLo > s.Seconds {
-				nativeLo = s.Seconds
-			}
-			if s.Seconds > nativeHi {
-				nativeHi = s.Seconds
-			}
-		}
-		if oursHi >= nativeLo && nativeHi >= oursLo {
-			return "Verdict: inconclusive (wall ranges overlap native)."
-		}
+	if !ours.StatusClean {
+		return "ours status is not clean"
 	}
-	return "Verdict: inconclusive (no limiter profile recorded by this harness)."
+	return ""
+}
+
+func diskClaim(r Report) string {
+	ours, okOurs := findSide(r.Sides, "ours")
+	if blocker := claimBlocker(ours, okOurs); blocker != "" {
+		if blocker == "ours not run" {
+			return fmt.Sprintf("Disk claim: inconclusive (%s).", blocker)
+		}
+		return fmt.Sprintf("Disk claim: fail (%s).", blocker)
+	}
+	native, _ := findSide(r.Sides, "native")
+	oursDF, okOursDF := medianDF(ours.Samples)
+	nativeDF, okNativeDF := medianDF(native.Samples)
+	if !okOursDF || !okNativeDF {
+		return "Disk claim: inconclusive (no df samples)."
+	}
+	if 0 >= nativeDF {
+		return "Disk claim: inconclusive (native median df is not positive)."
+	}
+	reduction := (1 - float64(oursDF)/float64(nativeDF)) * 100
+	word := "fail"
+	if reduction >= 90 {
+		word = "pass"
+	}
+	return fmt.Sprintf("Disk claim: %s (ours median df %.1f MB vs native %.1f MB, %.1f%% lower).", word, mb(oursDF), mb(nativeDF), reduction)
+}
+
+func timeClaim(r Report) string {
+	ours, okOurs := findSide(r.Sides, "ours")
+	if blocker := claimBlocker(ours, okOurs); blocker != "" {
+		if blocker == "ours not run" {
+			return fmt.Sprintf("Time claim: inconclusive (%s).", blocker)
+		}
+		return fmt.Sprintf("Time claim: fail (%s).", blocker)
+	}
+	native, _ := findSide(r.Sides, "native")
+	oursMed, okOursMed := medianDuration(ours.Samples)
+	nativeMed, okNativeMed := medianDuration(native.Samples)
+	if !okOursMed || !okNativeMed {
+		return "Time claim: inconclusive (no timed samples)."
+	}
+	oursLo, oursHi, _ := secondsRange(ours.Samples)
+	nativeLo, nativeHi, _ := secondsRange(native.Samples)
+	if oursHi >= nativeLo && nativeHi >= oursLo {
+		return fmt.Sprintf("Time claim: inconclusive (ranges overlap native; ours median %.3fs vs native %.3fs).", oursMed.Seconds(), nativeMed.Seconds())
+	}
+	word := "pass"
+	if oursMed > nativeMed {
+		word = "fail"
+	}
+	return fmt.Sprintf("Time claim: %s (ours median %.3fs vs native %.3fs).", word, oursMed.Seconds(), nativeMed.Seconds())
 }
 
 func FormatReport(r Report) string {
@@ -181,9 +255,7 @@ func FormatReport(r Report) string {
 			if med, ok := medianDuration(s.Samples); ok {
 				medianText = fmt.Sprintf("%.3f", med.Seconds())
 			}
-			if med, ok := medianDF(s.Samples); ok {
-				dfText = fmt.Sprintf("%.1f", float64(med)/1048576)
-			}
+			dfText = dfCell(s.Samples)
 			if s.StatusClean {
 				cleanText = "yes"
 			}
@@ -191,7 +263,9 @@ func FormatReport(r Report) string {
 		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %d | %s |\n", s.Name, s.Binary, medianText, rangeText, dfText, s.Errors, cleanText)
 	}
 	b.WriteString("\n")
-	b.WriteString(verdict(r) + "\n\n")
+	b.WriteString(diskClaim(r) + "\n")
+	b.WriteString(timeClaim(r) + "\n")
+	b.WriteString("Speed caveat: no limiter profile recorded by this harness; a time pass is median evidence only.\n\n")
 	b.WriteString("Regenerate:\n\n```sh\n")
 	b.WriteString(r.Regen + "\n")
 	b.WriteString("```\n")
