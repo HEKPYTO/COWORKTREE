@@ -183,3 +183,27 @@ func TestAddFromNestedSubdir(t *testing.T) {
 		t.Fatalf("destination status not clean: %q", status)
 	}
 }
+
+func TestAddHookFailureWithoutBranchCleansPathBranch(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("hook script requires unix")
+	}
+	repo := makeRepo(t)
+	dst := filepath.Join(t.TempDir(), "wtpathbr")
+	hookPath := filepath.Join(repo, ".git", "hooks", "post-checkout")
+	writeFile(t, hookPath, "#!/bin/sh\nexit 1\n")
+	if err := os.Chmod(hookPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Add(context.Background(), repo, Request{Path: dst})
+	if err == nil {
+		t.Fatal("expected hook failure")
+	}
+	if _, serr := os.Stat(dst); serr == nil {
+		t.Fatal("destination directory left behind")
+	}
+	out := runGit(t, repo, "branch", "--list", "wtpathbr")
+	if strings.TrimSpace(out) != "" {
+		t.Fatalf("path-named branch left behind: %q", out)
+	}
+}
