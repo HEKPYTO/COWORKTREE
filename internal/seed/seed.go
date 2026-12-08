@@ -104,7 +104,7 @@ var probeDestination = func(eng engine.Engine, dst string) error {
 	return eng.Probe(dst)
 }
 var cloneDirQualifiedFn = func(eng engine.Engine, srcRoot, dstRoot string, rels []string) (engine.Stats, error) {
-	return eng.CloneDirQualified(srcRoot, dstRoot, rels)
+	return engine.CloneQualified(eng, srcRoot, dstRoot, rels)
 }
 
 var afterClone = func(dst string) {}
