@@ -24,7 +24,7 @@ equal the numbers in this section.
 ## Sides
 
 Run each side with its production flags. Record name, version, and path
-for every side in the results file.
+for every side in the results section of this file.
 
 - Native: `git worktree add`. Record `git --version`.
 - Copy: `cp -c -R` on macOS. `cp --reflink=auto -a` on Linux.
@@ -53,13 +53,13 @@ for every side in the results file.
    Call the verdict inconclusive when our error count is above zero, when
    the ranges overlap, or when the limiter has no name.
 
-## Results file
+## Results record
 
-Write `bench/results-<YYYYMMDD>-<os>.md`. Use one table with these columns:
+Publish results in this file. Use one table with these columns:
 Side, Binary and version, Median seconds, Range seconds, `df` delta MB,
 Errors, Status clean. Add machine, core count, load average before and
-after the timed runs, and git and Go versions above the table. Link the
-command that regenerates the table.
+after the timed runs, free bytes, fixture, and git and Go versions above
+the table. Give the command that regenerates the table.
 For every optimization, run an ablation: rerun the fixture with only
 that optimization disabled and record the delta before claiming a gain.
 
@@ -74,7 +74,7 @@ go run ./bench -runs 10 -warmup 2 -ours /path/to/git-coworktree -oracle /path/to
 Flags: `-runs` (default 10), `-warmup` (default 2, discarded),
 `-ours` and `-oracle` (binary paths; absent or missing records `not run`),
 `-tracked`, `-payload`, `-tracked-bytes`, `-payload-bytes`, `-sparse-bytes`
-(fixture counts and sizes), `-out` (results path override).
+(fixture counts and sizes), `-out` (output path override).
 
 Payload support per side: native no, copy no, ours yes since early builds,
 oracle yes when its binary is given. The copy side copies
@@ -107,117 +107,98 @@ at most 1.0 and correctness ok), 1 fail (any ratio above 1.0 or
 correctness not ok), 2 unavailable. Set `TMPDIR` to the target APFS
 volume for APFS runs and check the recorded load before trusting a run.
 
-## Baseline table (2026-12-08, darwin/arm64)
+The maximum ratio is a gate number, not a domination claim. Read the
+per-metric verdicts in the final results below. Peak RSS and cold list
+rest on one sample per side, so one session cannot prove a win there.
 
-Native and copy place tracked files only. Ours and the oracle place
-tracked files plus the ignored payload, so the ours-versus-oracle rows are
-the equal-work comparison. APFS volume, 8-core Apple Silicon,
-macOS 27, load average 7.50 8.80 8.24 recorded after the runs; the host
-was loaded, not quiesced. Git 2.56.1, Go 1.27.4. Ten alternating runs
-per side after two discarded warmups. This table is a loaded-host baseline, not an isolated measurement.
+## Final results (2026-12-08, darwin/arm64, v0.1.0)
 
-All metrics: lower is better. Bold marks the best value per metric. Native and copy place tracked files only, so they are not the equal-work comparison.
+This section is the final v0.1.0 results record.
+Release binary `0.1.0` at commit `06d8de2`, darwin/arm64, size 3272034
+bytes, sha256
+`00760dfe20faf8630b677e4afa29b66a12bc76e1fb0f028b33988a666a055b18`,
+against oracle v0.1.1 sha256
+`bc648759fef5491b17258b293290c2a15e43613d92a1e82bbb3ff71674130102`.
+Machine: Apple MacBook Pro Mac14,7, Apple M2, 8 cores, 24 GB,
+macOS 27.0.1, APFS. Git 2.56.1, Go 1.27.4. Fixture: 300 tracked files
+x 128 KiB, 4000 payload files x 32 KiB, sparse 52428800 bytes.
+10 runs per side after 2 warmups discarded; errors 0 and status clean
+on both sides in both comparison sessions.
 
-| Side | Binary and version | Median seconds | Range seconds | df delta MB | Errors | Status clean |
+Loaded-host caveat: the owner explicitly chose loaded-host conditions
+instead of waiting for a quiesced machine. These are loaded-host
+figures, not a quiesced result. No five-metric domination is claimed.
+
+Ours path: `/tmp/bench-bin/git-coworktree_0.1.0_darwin_arm64/git-coworktree`,
+built by `./scripts/build-release.sh 0.1.0 06d8de2`. Oracle path:
+`/tmp/coworktree-oracle/git-coworktree`. Native git at
+`/opt/homebrew/bin/git`; copy `cp -c -R` at `/bin/cp`.
+
+Session 1: generated 2026-12-08T09:03:20Z, free bytes at start
+298951012352, load before 1.91 2.65 2.76, load after 2.19 2.64 2.75,
+pass true, max ratio 0.951. Session 2: generated 2026-12-08T09:04:04Z,
+free bytes at start 298947837952, load before 3.05 2.81 2.81, load after
+3.25 2.90 2.84, pass false only because of the single cold list sample,
+max ratio 1.074. Full harness: free bytes at start 298747109376, load
+before 3.76 3.10 2.92, load after 4.47 3.35 3.02.
+
+Work-happened checks every add run: `git status --porcelain` empty,
+tracked regular count equals the fixture tracked count, payload regular
+count equals the expected payload regular count, and sha256 content
+hashes of the tracked and payload trees equal the source fixture.
+Comparison sessions: errors 0, status clean true, and work and list
+checks true on both sides. Full harness: errors 0 and status clean yes
+on every side.
+
+| Metric (lower is better) | Session 1 ours | Session 1 oracle | S1 ratio | Session 2 ours | Session 2 oracle | S2 ratio |
 | --- | --- | --- | --- | --- | --- | --- |
-| native | git 2.56.1 | **0.121** | 0.086-0.155 | 37.7 (37.7-37.8) | 0 | yes |
-| copy | cp -c -R | 0.163 | 0.147-0.191 | 37.8 (37.8-37.8) | 0 | yes |
-| ours | early | 0.997 | 0.984-1.020 | 1.7 (1.6-1.8) | 0 | yes |
-| oracle | v0.1.1 | 0.330 | 0.298-0.353 | **1.2 (1.2-1.2)** | 0 | yes |
+| Add wall, median s | 0.2210 | 0.2488 | 0.888 | 0.2116 | 0.2543 | 0.832 |
+| Peak RSS, bytes | 10567680 | 11108352 | 0.951 | 10420224 | 10469376 | 0.995 |
+| Cold list, s | 0.1116 | 0.3712 | 0.301 | 0.1094 | 0.1018 | 1.074 |
+| Warm list, median s | 0.008807 | 0.014026 | 0.628 | 0.008860 | 0.013736 | 0.645 |
+| df delta, median bytes | 1187840 | 1361920 | 0.872 | 1210368 | 1355776 | 0.893 |
 
-Disk comparison vs native tracked-only: ours uses 95.5% less df; the work differs, so this is not an equal-work claim. Time claim vs
-native: fail, ours is slower. Equal-work claim vs the oracle: ours median
-`df` 1.7 MB vs oracle 1.2 MB (higher), ours median wall 0.997 s vs oracle
-0.330 s (slower), errors 0 on both sides, status clean on both sides.
-Payload placement was the new per-file clone cost profiled
-and reduced; the losses above are recorded as measured.
+Session 1 load: 1.91 to 2.19 (one-minute), pass true. Session 2 load:
+3.05 to 3.25, pass false only because of the single cold list sample.
+Add wall ranges, session 1: ours 0.2062-0.2364 s, oracle 0.2458-0.2528 s.
+Add wall ranges, session 2: ours 0.2009-0.2274 s, oracle 0.2489-0.2575 s.
+df ranges, session 1: ours 1114112-1290240 bytes (1.0625-1.2305 MB),
+oracle 1351680-1421312 bytes (1.2891-1.3555 MB). df ranges, session 2:
+ours 1118208-1261568 bytes (1.0664-1.2031 MB), oracle 1155072-1421312
+bytes (1.1016-1.3555 MB), overlapping.
 
-## Comparison results (final quiesced run pending)
+Full harness run (load 3.76 to 4.47, 10 runs after 2 warmups). Native
+and copy place tracked files only; ours and oracle place tracked plus
+payload, so native and copy disk numbers are not equal-work comparisons.
 
-The final quiesced ours-vs-oracle comparison run lands with the release gate
-and replaces the loaded-host figures above. This section will hold the
-final per-metric ratios (add wall, peak RSS, cold list, warm list,
-`df`), the gate verdict (every ratio at most 1.0), and a link to the
-comparison JSON output. Until then, treat earlier tables as loaded-host
-observations, not final numbers.
+| Side | Median seconds | Range seconds | df delta MB | Errors | Status clean |
+| --- | --- | --- | --- | --- | --- |
+| native | 0.075 | 0.075-0.078 | 37.7 | 0 | yes |
+| copy (`cp -c -R`) | 0.133 | 0.131-0.148 | 37.7 | 0 | yes |
+| ours | 0.210 | 0.206-0.224 | 1.1 (1.1-2.5) | 0 | yes |
+| oracle | 0.253 | 0.246-0.262 | 1.3 (1.3-1.3) | 0 | yes |
 
-Regenerate with a release binary and an oracle path:
+Verdicts:
+
+- Add wall is a robust win, both sessions with non-overlapping ranges.
+- Warm list is a robust win, repeatable in both sessions.
+- Peak RSS median wins, but ranges overlap and session 2 is parity;
+  call it parity at best.
+- Cold list is inconclusive: a single first-exec sample that flips
+  from 0.301 to 1.074.
+- Disk median is lower in both sessions, but ranges overlap in
+  session 2 and the full harness; call it no durable disk claim.
+
+Add wall and warm list are the proven wins.
+
+Regenerate the comparison:
 
 ```sh
-go run ./bench -runs 10 -warmup 2 -ours /path/to/git-coworktree -oracle /path/to/oracle
+go run ./bench -compare -runs=10 -warmup=2 -ours=/tmp/bench-bin/git-coworktree_0.1.0_darwin_arm64/git-coworktree -oracle=/tmp/coworktree-oracle/git-coworktree -json=/tmp/compare-final-1603.json
+go run ./bench -compare -runs=10 -warmup=2 -ours=/tmp/bench-bin/git-coworktree_0.1.0_darwin_arm64/git-coworktree -oracle=/tmp/coworktree-oracle/git-coworktree -json=/tmp/compare-final-2.json
+go run ./bench -runs=10 -warmup=2 -ours=/tmp/bench-bin/git-coworktree_0.1.0_darwin_arm64/git-coworktree -oracle=/tmp/coworktree-oracle/git-coworktree -out=/tmp/full-harness.md
 ```
 
-## Profile and smoke (2026-12-08, darwin/arm64)
-
-Profile method: a temporary harness (deleted after use, not shipped)
-replicated the seed sequence on the default fixture (300 tracked
-files, 4000 payload files) for 5 iterations, timing each phase, plus a
-Go CPU profile over the same loop. Load average before the profiled
-loop: 1.89 3.11 3.32.
-
-Top five wall costs per iteration:
-
-| Phase | ms per iteration | Share |
-| --- | --- | --- |
-| payload per-file clone | 567 | 61.9% |
-| index refresh (`update-index --really-refresh`) | 234 | 25.5% |
-| tracked clone | 40 | 4.3% |
-| qualification | 26 | 2.8% |
-| worktree add (locked, no-checkout) | 14 | 1.6% |
-
-CPU profile cumulative top: payload `CloneFileMode` 88.7% of samples,
-`unix.Clonefile` 72.9%, `finishClone` (chmod plus chtimes) 21.0%,
-tracked `cloneQualified` 6.5%. Git subprocess wall time does not
-appear as CPU samples; the phase timings above are the wall evidence.
-
-Ablation smokes: 3 alternating runs per side after 1 warmup on the
-APFS bench volume, git 2.56.1, Go 1.27.4, oracle sha256
-bc648759fef5491b17258b293290c2a15e43613d92a1e82bbb3ff71674130102.
-The one-minute load stayed above 2 for every smoke; these are
-loaded-host observations.
-Raw results were kept outside git.
-
-All metrics: lower is better. Bold marks the best value per metric. Native places tracked files only.
-
-| Configuration | Ours median seconds | Range seconds | df delta MB | Errors | Status clean | Load 1-min before to after |
-| --- | --- | --- | --- | --- | --- | --- |
-| before (pre-optimization code) | 0.960 | 0.955-0.971 | 1.7 | 0 | yes | 4.23 to 3.88 |
-| index stat patch only | 0.784 | 0.781-0.787 | 1.9 | 0 | yes | 2.63 to 2.46 |
-| both optimizations (ours) | 0.333 | 0.325-0.436 | **1.2** | 0 | yes | 2.48 to 3.40 |
-| oracle (same run as both) | 0.334 | 0.310-0.340 | **1.2** | 0 | yes | same run |
-| native (same run as both) | **0.123** | 0.083-0.135 | 37.7 | 0 | yes | same run |
-
-Verdicts: the index stat patch improves wall 18% against the before
-smoke on this fixture. The payload directory clone improves wall a
-further 58% over index-only (0.784 to 0.333). Combined improvement is
-65% against before, with zero errors and clean status in every run.
-On the combined smoke median, ours matches the oracle (0.333 s vs
-0.334 s, df 1.2 MB vs 1.2 MB); ours reached 0.436 s once, so parity is
-a median observation on a loaded host, not an isolated claim. Time
-against native still fails: native places tracked files only.
-
-Directory clone qualification: darwin `Clonefile` on a directory
-preserves modes, times, xattrs, symlinks, sparse files, and
-executable bits (probe-verified on APFS), and breaks hardlink groups.
-The payload fast path walks the selected subtree first (exact
-selected-set match, no special files, no empty directories, no
-cross-entry hardlink groups), clones in one operation, then relinks
-in-subtree hardlink twins onto the first cloned twin. Cross-entry
-twins and any disqualified subtree keep the per-file path. The Linux
-and Windows engines have no directory clone operation and keep the
-per-file path.
-
-Post-review correction: the first fast-index verification trusted
-`git status`, which trusts the patched stat itself. It now hashes each
-qualified destination file in parallel and compares against the index
-object id, falling back to `--really-refresh` (and removing mismatched
-files so reset restores HEAD) on any mismatch, and stays off after any
-clone error. The payload directory clone now also re-walks the staged
-tree and requires exact equality with the selected set before hardlink
-fixup; any mismatch discards staging and keeps the per-file path. On a
-3-run smoke after these fixes (one-minute load 2.10 before, 2.60
-after), ours measured 0.439 s median (0.437-0.467, df 1.2 MB, 0
-errors, status clean) against oracle 0.328 s and native 0.124 s on the
-same runs. Content verification costs wall time against the pre-fix
-smoke; the combined result stays 54% under the 0.960 s before
-baseline. 
+Release CI: main run `48025421994` on commit `06d8de2` passes all eight
+required checks (`macos`, `linux`, `windows`, `windows-ntfs`,
+`windows-refs`, `markdown`, `linux-btrfs`, `linux-xfs`).
