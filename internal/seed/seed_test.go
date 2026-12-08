@@ -583,3 +583,17 @@ func TestAddStrictIgnoresImmutableIgnoredFile(t *testing.T) {
 		t.Fatalf("tracked = %q", data)
 	}
 }
+
+func TestAddInvalidStrictConfigRefuses(t *testing.T) {
+	repo := makePayloadRepo(t)
+	runGit(t, repo, "config", "coworktree.strict", "maybe")
+	dst := filepath.Join(t.TempDir(), "wt")
+	if _, err := Add(context.Background(), repo, Request{Path: dst, Branch: "badcfg"}); err == nil {
+		t.Fatal("invalid coworktree.strict must refuse")
+	} else if !strings.Contains(err.Error(), "coworktree.strict") {
+		t.Fatalf("error must name coworktree.strict: %v", err)
+	}
+	if _, err := os.Stat(dst); err == nil {
+		t.Fatal("invalid config refusal left destination behind")
+	}
+}

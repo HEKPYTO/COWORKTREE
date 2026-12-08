@@ -176,7 +176,11 @@ func runDoctor(ctx context.Context, args []string, stdout io.Writer, stderr io.W
 	if resolved, err := filepath.EvalSymlinks(srcRoot); err == nil {
 		srcRoot = resolved
 	}
-	strict, _ := gitx.New(srcRoot).ConfigBool(ctx, "coworktree.strict")
+	strict, cerr := gitx.New(srcRoot).ConfigBool(ctx, "coworktree.strict")
+	if cerr != nil {
+		fmt.Fprintf(stderr, "coworktree: doctor: coworktree.strict: %v\n", cerr)
+		return 1
+	}
 	rep, err := policy.Inspect(ctx, policy.Request{RepoRoot: srcRoot, Dest: absPath, Strict: strict})
 	if err != nil {
 		fmt.Fprintf(stderr, "coworktree: doctor: %v\n", err)

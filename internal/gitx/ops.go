@@ -31,7 +31,11 @@ func (r Repo) UpdateIndexRefresh(ctx context.Context) error {
 func (r Repo) ConfigBool(ctx context.Context, key string) (bool, error) {
 	out, err := r.Output(ctx, "config", "--get", "--bool", key)
 	if err != nil {
-		return false, nil
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 && strings.TrimSpace(string(out)) == "" {
+			return false, nil
+		}
+		return false, err
 	}
 	return strings.TrimSpace(string(out)) == "true", nil
 }

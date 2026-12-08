@@ -250,6 +250,20 @@ func TestRunDoctor(t *testing.T) {
 	}
 }
 
+func TestRunDoctorInvalidStrictConfig(t *testing.T) {
+	repo := makeRepo(t)
+	runGit(t, repo, "config", "coworktree.strict", "maybe")
+	chdir(t, repo)
+	var stdout, stderr bytes.Buffer
+	code := Run(context.Background(), []string{"doctor"}, strings.NewReader(""), &stdout, &stderr)
+	if code == 0 {
+		t.Fatalf("doctor with invalid strict must fail, stdout=%q stderr=%q", stdout.String(), stderr.String())
+	}
+	if !strings.Contains(stderr.String()+stdout.String(), "coworktree.strict") {
+		t.Fatalf("doctor must surface strict config error, stdout=%q stderr=%q", stdout.String(), stderr.String())
+	}
+}
+
 func TestRunAddWithPayloadReport(t *testing.T) {
 	repo := makeRepo(t)
 	if err := os.WriteFile(filepath.Join(repo, ".gitignore"), []byte("payload/\n"), 0o644); err != nil {
