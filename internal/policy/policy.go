@@ -1,0 +1,122 @@
+package policy
+
+import (
+	"context"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"coworktree/internal/engine"
+	"coworktree/internal/gitx"
+)
+
+type Request struct {
+	RepoRoot string
+	Dest     string
+	Strict   bool
+}
+
+type Report struct {
+	GitOK      bool
+	GitVersion string
+	SourceFS   string
+	DestFS     string
+	SourceCoW  bool
+	DestCoW    bool
+	Strict     bool
+	Warnings   []string
+}
+
+func Blocked(repoRoot string) (map[string]bool, map[string]bool, []string, error) {
+	files := map[string]bool{}
+	dirs := map[string]bool{}
+	var warnings []string
+	rootInfo, err := os.Lstat(repoRoot)
+	if err != nil {
+		return files, dirs, warnings, err
+	}
+	if rootInfo.IsDir() && rootInfo.Mode().Perm()&0o200 == 0 {
+		dirs["."] = true
+		warnings = append(warnings, "source directory not owner-writable: .")
+	}
+	walkErr := filepath.WalkDir(repoRoot, func(path string, d fs.DirEntry, err error) error {
+		rel, relErr := filepath.Rel(repoRoot, path)
+		slash := path
+		if relErr == nil {
+			slash = filepath.ToSlash(rel)
+		}
+		if err != nil {
+			warnings = append(warnings, fmt.Sprintf("cannot inspect source path: %s", slash))
+			if d != nil && d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if rel == ".git" && d.IsDir() {
+			return filepath.SkipDir
+		}
+		info, err := os.Lstat(path)
+		if err != nil {
+			warnings = append(warnings, fmt.Sprintf("cannot inspect source path: %s", slash))
+			return nil
+		}
+		if hasImmutableFlags(info) {
+			warnings = append(warnings, fmt.Sprintf("source path is immutable: %s", slash))
+			if info.IsDir() {
+				dirs[slash] = true
+			} else {
+				files[slash] = true
+			}
+		}
+		if info.IsDir() && info.Mode().Perm()&0o200 == 0 {
+			if !dirs[slash] {
+				warnings = append(warnings, fmt.Sprintf("source directory not owner-writable: %s", slash))
+			}
+			dirs[slash] = true
+		}
+		return nil
+	})
+	return files, dirs, warnings, walkErr
+}
+
+func Inspect(ctx context.Context, req Request) (Report, error) {
+	rep := Report{Strict: req.Strict}
+	if err := ctx.Err(); err != nil {
+		return rep, err
+	}
+	repo := gitx.New(req.RepoRoot)
+	v, err := repo.Version(ctx)
+	if err != nil {
+		return rep, err
+	}
+	rep.GitVersion = fmt.Sprintf("%d.%d.%d", v.Major, v.Minor, v.Patch)
+	rep.GitOK = gitx.SupportsSeed(v)
+	rep.SourceFS = fsName(req.RepoRoot)
+	dest := req.Dest
+	if dest == "" {
+		dest = req.RepoRoot
+	}
+	rep.DestFS = fsName(dest)
+	eng := engine.New()
+	rep.SourceCoW = eng.Probe(req.RepoRoot) == nil
+	rep.DestCoW = eng.Probe(dest) == nil
+	_, _, warnings, _ := Blocked(req.RepoRoot)
+	rep.Warnings = warnings
+	return rep, nil
+}
+
+func Preflight(ctx context.Context, repoRoot string, strict bool) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	_, _, warnings, err := Blocked(repoRoot)
+	if err != nil {
+		return warnings, err
+	}
+	if strict && len(warnings) != 0 {
+		return warnings, fmt.Errorf("preflight: %s", strings.Join(warnings, "; "))
+	}
+	return warnings, nil
+}

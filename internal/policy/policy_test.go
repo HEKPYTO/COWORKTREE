@@ -1,0 +1,150 @@
+package policy
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+func runGit(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	c := exec.Command("git", args...)
+	c.Dir = dir
+	if out, err := c.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+}
+
+func makeRepo(t *testing.T) string {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	dir := t.TempDir()
+	runGit(t, dir, "init", "-q")
+	runGit(t, dir, "config", "user.email", "test@example.invalid")
+	runGit(t, dir, "config", "user.name", "Test")
+	if err := os.WriteFile(filepath.Join(dir, "tracked.txt"), []byte("tracked\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, dir, "add", "-A")
+	runGit(t, dir, "commit", "-q", "-m", "init")
+	return dir
+}
+
+func TestInspectReportsProbeAndStrict(t *testing.T) {
+	repo := makeRepo(t)
+	rep, err := Inspect(context.Background(), Request{RepoRoot: repo, Dest: filepath.Dir(repo), Strict: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rep.GitOK {
+		t.Fatalf("git not ok: %+v", rep)
+	}
+	if rep.GitVersion == "" {
+		t.Fatal("empty git version")
+	}
+	if rep.SourceFS == "" || rep.SourceFS == "unknown" {
+		t.Fatalf("source fs = %q", rep.SourceFS)
+	}
+	if rep.DestFS == "" || rep.DestFS == "unknown" {
+		t.Fatalf("dest fs = %q", rep.DestFS)
+	}
+	if !rep.Strict {
+		t.Fatal("strict not reported")
+	}
+	if len(rep.Warnings) != 0 {
+		t.Fatalf("warnings = %v", rep.Warnings)
+	}
+}
+
+func TestBlockedSkipsGitDir(t *testing.T) {
+	root := t.TempDir()
+	gitSub := filepath.Join(root, ".git", "sub")
+	if err := os.MkdirAll(gitSub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(gitSub, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(gitSub, 0o755) })
+	if err := os.WriteFile(filepath.Join(root, "f.txt"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, _, warnings, err := Blocked(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(warnings) != 0 {
+		t.Fatalf("warnings = %v want none from .git", warnings)
+	}
+}
+
+func TestPreflightReadonlyDirWarns(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("owner write bit requires unix")
+	}
+	root := t.TempDir()
+	sub := filepath.Join(root, "sub")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sub, "f.txt"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(sub, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(sub, 0o755) })
+	warnings, err := Preflight(context.Background(), root, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, w := range warnings {
+		if strings.Contains(w, "not owner-writable") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("warnings = %v", warnings)
+	}
+	if _, err := Preflight(context.Background(), root, true); err == nil {
+		t.Fatal("strict preflight must refuse readonly dir")
+	}
+}
+
+func TestPreflightImmutableDarwin(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("immutable flags are darwin only")
+	}
+	root := t.TempDir()
+	target := filepath.Join(root, "locked.txt")
+	if err := os.WriteFile(target, []byte("locked\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("chflags", "uchg", target).CombinedOutput(); err != nil {
+		t.Skipf("chflags uchg unsupported: %v %s", err, out)
+	}
+	t.Cleanup(func() { _ = exec.Command("chflags", "nouchg", target).Run() })
+	warnings, err := Preflight(context.Background(), root, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, w := range warnings {
+		if strings.Contains(w, "immutable") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("warnings = %v want immutable", warnings)
+	}
+	if _, err := Preflight(context.Background(), root, true); err == nil {
+		t.Fatal("strict preflight must refuse immutable file")
+	}
+}
