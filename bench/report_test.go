@@ -152,3 +152,18 @@ func TestExpectedPayloadForOurs(t *testing.T) {
 		t.Fatalf("copy expected payload = %d want 0", got)
 	}
 }
+
+func TestEqualWorkClaimNonpositiveOursDF(t *testing.T) {
+	for _, df := range []int64{-1048576, 0} {
+		r := sampleReport()
+		r.Sides[1].Samples = []RunSample{{Seconds: time.Second, DFBytes: df, StatusClean: true, WorkOK: true}}
+		r.Sides[2].NotRun = false
+		r.Sides[2].Binary = "/tmp/oracle"
+		r.Sides[2].Samples = []RunSample{{Seconds: time.Second, DFBytes: 1048576, StatusClean: true, WorkOK: true}}
+		got := equalWorkClaim(r)
+		want := "Equal-work claim: inconclusive (ours median df is not positive)."
+		if got != want {
+			t.Fatalf("df %d claim = %q want %q", df, got, want)
+		}
+	}
+}

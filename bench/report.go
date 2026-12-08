@@ -247,6 +247,9 @@ func equalWorkClaim(r Report) string {
 	if 0 >= oracleDF {
 		return "Equal-work claim: inconclusive (oracle median df is not positive)."
 	}
+	if 0 >= oursDF {
+		return "Equal-work claim: inconclusive (ours median df is not positive)."
+	}
 	reduction := (1 - float64(oursDF)/float64(oracleDF)) * 100
 	return fmt.Sprintf("Equal-work claim: ours median df %.1f MB vs oracle %.1f MB (%.1f%% lower), ours median %.3fs vs oracle %.3fs, errors ours=%d oracle=%d, status clean ours=%v oracle=%v.", mb(oursDF), mb(oracleDF), reduction, oursMed.Seconds(), oracleMed.Seconds(), ours.Errors, oracle.Errors, ours.StatusClean, oracle.StatusClean)
 }
