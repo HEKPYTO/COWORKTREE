@@ -3,5 +3,6 @@
 /dist/
 *.md
 !README.md
-!SKILL.md
+!**/README.md
+!LICENSE
 docs/

@@ -91,7 +91,6 @@ GOOS=linux GOARCH=amd64 go build ./...
 | File | What |
 | --- | --- |
 | [`README.md`](README.md) | This overview: install, use, and results |
-| [`SKILL.md`](SKILL.md) | Agent workflow for isolated worktree tasks |
 | [`bench/README.md`](bench/README.md) | Benchmark protocol and full results |
 | [`internal/README.md`](internal/README.md) | Package responsibilities and passthrough rules |
 | [`cmd/git-coworktree/README.md`](cmd/git-coworktree/README.md) | Command behavior and smoke tests |
