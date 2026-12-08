@@ -24,9 +24,11 @@ func TestParseAddValid(t *testing.T) {
 	}
 	req, ok = parseAdd([]string{"--", "-dash-path"})
 	if !ok || req.Path != "-dash-path" {
-		t.Fatalf("dash path req = %+v ok=%v", req, ok)
+		t.Fatalf("dash path req = %+v ok=%v",
+			req, ok)
 	}
-	req, ok = parseAdd([]string{"--force", "wt-path"})
+	req, ok = parseAdd(
+		[]string{"--force", "wt-path"})
 	if !ok || !req.Force {
 		t.Fatalf("force req = %+v ok=%v", req, ok)
 	}

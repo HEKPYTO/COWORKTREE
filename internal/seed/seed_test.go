@@ -45,11 +45,14 @@ func makeRepo(t *testing.T) string {
 	runGit(t, dir, "config", "user.name", "Test")
 	runGit(t, dir, "config", "filter.custom.smudge", "cat")
 	writeFile(t, filepath.Join(dir, ".gitattributes"), "filtered.bin filter=custom\n")
-	writeFile(t, filepath.Join(dir, "tracked.txt"), "tracked\n")
-	writeFile(t, filepath.Join(dir, "dirty.txt"), "committed\n")
+	writeFile(t,
+		filepath.Join(dir, "tracked.txt"), "tracked\n")
+	writeFile(t,
+		filepath.Join(dir, "dirty.txt"), "committed\n")
 	writeFile(t, filepath.Join(dir, "exec.sh"), "#!/bin/sh\necho hi\n")
 	writeFile(t, filepath.Join(dir, "a.bin"), "shared-data\n")
-	writeFile(t, filepath.Join(dir, "filtered.bin"), "filtered-data\n")
+	writeFile(t,
+		filepath.Join(dir, "filtered.bin"), "filtered-data\n")
 	writeFile(t, filepath.Join(dir, "skip.txt"), "skipme\n")
 	if err := os.Link(filepath.Join(dir, "a.bin"), filepath.Join(dir, "b.bin")); err != nil {
 		t.Fatal(err)

@@ -25,7 +25,11 @@ func (r Repo) HeadOID(ctx context.Context) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-func (r Repo) WorktreeAddNoCheckoutLocked(ctx context.Context, path, commit, branch string, branchForce, detach, force bool) error {
+func (r Repo) WorktreeAddNoCheckoutLocked(
+	ctx context.Context,
+	path, commit, branch string,
+	branchForce, detach, force bool,
+) error {
 	args := []string{"worktree", "add", "--no-checkout", "--lock"}
 	if branch != "" {
 		if branchForce {
