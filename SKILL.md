@@ -81,7 +81,7 @@ Use plain `git worktree list` for read-only inspection.
 | `git coworktree move` / `repair` | Move or repair a worktree |
 | `git coworktree doctor [path]` | Report git version, source/destination filesystems, probe result, and strict state |
 | `git coworktree completion bash\|zsh\|fish` | Print a shell completion script; see root README for install |
-| `git coworktree add --strict ...` | Refuse when the destination cannot reflink or the source has immutable/readonly entries |
+| `git coworktree add --strict ...` | Refuse when the destination cannot reflink or the source has immutable entries or owner-unwritable directories |
 
 Unsupported `add` flags and every other subcommand pass through to
 native `git worktree` unchanged. Use `git worktree add --help` for
@@ -148,7 +148,7 @@ Delete the branch yourself after removing the worktree.
 - `git coworktree doctor` reports the git version, source and
   destination filesystems, probe result, strict state, and warnings.
 - `--strict` and `coworktree.strict` refuse before creation on a
-  non-reflink destination or immutable/readonly source entries.
+  non-reflink destination or immutable source entries or owner-unwritable directories.
 - `git coworktree list --sizes` prints one row per worktree with
   apparent and disk bytes and excludes `.git`.
 - `git coworktree prune --dry-run --merged` prints candidates and
