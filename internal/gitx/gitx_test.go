@@ -54,9 +54,12 @@ func TestParseStatusPorcelainZ(t *testing.T) {
 	}
 }
 
-func TestParseLsFilesFlags(t *testing.T) {
-	data := []byte("H normal.txt\x00S skip.txt\x00h assume.txt\x00s both.txt\x00")
-	m := parseLsFilesFlags(data)
+func TestParseLsFilesModesFlags(t *testing.T) {
+	data := []byte("H 100644 abc123 0\tnormal.txt\x00S 100755 def456 0\tskip.txt\x00h 100644 abc123 0\tassume.txt\x00s 100644 abc123 0\tboth.txt\x00")
+	modes, m := parseLsFilesModesFlags(data)
+	if modes["normal.txt"] != "100644" || modes["skip.txt"] != "100755" {
+		t.Fatalf("modes = %q %q", modes["normal.txt"], modes["skip.txt"])
+	}
 	if m["normal.txt"].SkipWorktree || m["normal.txt"].AssumeUnchanged {
 		t.Fatalf("normal = %+v", m["normal.txt"])
 	}
@@ -100,12 +103,15 @@ func TestRepoIntegration(t *testing.T) {
 	}
 	runGit(t, dir, "add", "f.txt")
 	runGit(t, dir, "commit", "-q", "-m", "init")
-	modes, err := r.LsFilesModes(ctx)
+	modes, flags, err := r.LsFilesModesFlags(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if modes["f.txt"] != "100644" {
 		t.Fatalf("mode = %q", modes["f.txt"])
+	}
+	if flags["f.txt"].SkipWorktree || flags["f.txt"].AssumeUnchanged {
+		t.Fatalf("flags = %+v", flags["f.txt"])
 	}
 	attrs, err := r.CheckAttrs(ctx, []string{"f.txt"})
 	if err != nil {
@@ -231,5 +237,43 @@ func TestWorktreeAddDashPath(t *testing.T) {
 	}
 	if err := repo.WorktreeRemove(ctx, dst); err != nil {
 		t.Fatal(err)
+	}
+}
+func TestLsFilesModesFlagsSkipAssume(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	dir := t.TempDir()
+	r := New(dir)
+	ctx := context.Background()
+	runGit(t, dir, "init", "-q")
+	runGit(t, dir, "config", "user.email", "test@example.invalid")
+	runGit(t, dir, "config", "user.name", "Test")
+	for _, name := range []string{"normal.txt", "skip.txt", "assume.txt"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runGit(t, dir, "add", ".")
+	runGit(t, dir, "commit", "-q", "-m", "init")
+	runGit(t, dir, "update-index", "--skip-worktree", "skip.txt")
+	runGit(t, dir, "update-index", "--assume-unchanged", "assume.txt")
+	modes, flags, err := r.LsFilesModesFlags(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"normal.txt", "skip.txt", "assume.txt"} {
+		if modes[name] != "100644" {
+			t.Fatalf("mode[%s] = %q, want 100644", name, modes[name])
+		}
+	}
+	if flags["normal.txt"].SkipWorktree || flags["normal.txt"].AssumeUnchanged {
+		t.Fatalf("normal flags = %+v", flags["normal.txt"])
+	}
+	if !flags["skip.txt"].SkipWorktree || flags["skip.txt"].AssumeUnchanged {
+		t.Fatalf("skip flags = %+v", flags["skip.txt"])
+	}
+	if flags["assume.txt"].SkipWorktree || !flags["assume.txt"].AssumeUnchanged {
+		t.Fatalf("assume flags = %+v", flags["assume.txt"])
 	}
 }

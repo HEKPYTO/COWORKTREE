@@ -394,6 +394,13 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 		defer branchWG.Done()
 		branchList, branchErr = srcRepo.Branches(ctx)
 	}()
+	var prepPrepared payload.Prepared
+	var prepWG sync.WaitGroup
+	prepWG.Add(1)
+	go func() {
+		defer prepWG.Done()
+		prepPrepared = *payload.Prepare(ctx, srcRepo, srcRoot)
+	}()
 	rels, qerr := qualifyFn(ctx, srcRepo, srcRoot)
 	if qerr != nil {
 		fmt.Fprintf(logw, "coworktree: qualify: %v\n", qerr)
@@ -495,15 +502,6 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 		}
 	}
 	rels = qualified
-	stats, cerr := cloneDirQualifiedFn(eng, srcRoot, dstAbs, rels)
-	if cerr != nil {
-		fmt.Fprintf(logw, "coworktree: seed clone: %v\n", cerr)
-	}
-	afterClone(dstAbs)
-	qualifiedSet := make(map[string]bool, len(rels))
-	for _, rel := range rels {
-		qualifiedSet[rel] = true
-	}
 	var resolvedFast, convRewrites bool
 	var cfgWG sync.WaitGroup
 	cfgWG.Add(2)
@@ -515,7 +513,29 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 		defer cfgWG.Done()
 		convRewrites = conversionRewrites(ctx, srcRepo)
 	}()
+	var idxFormat, idxPath string
+	var idxFormatErr, idxPathErr error
+	var idxWG sync.WaitGroup
+	idxWG.Add(2)
+	go func() {
+		defer idxWG.Done()
+		idxFormat, idxFormatErr = dstRepo.ObjectFormat(ctx)
+	}()
+	go func() {
+		defer idxWG.Done()
+		idxPath, idxPathErr = dstRepo.IndexPath(ctx)
+	}()
+	stats, cerr := cloneDirQualifiedFn(eng, srcRoot, dstAbs, rels)
 	cfgWG.Wait()
+	idxWG.Wait()
+	if cerr != nil {
+		fmt.Fprintf(logw, "coworktree: seed clone: %v\n", cerr)
+	}
+	afterClone(dstAbs)
+	qualifiedSet := make(map[string]bool, len(rels))
+	for _, rel := range rels {
+		qualifiedSet[rel] = true
+	}
 	fastIndex := resolvedFast
 	if runtime.GOOS == "windows" {
 		fastIndex = false
@@ -529,8 +549,31 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 	refreshed := false
 	fastUsed := false
 	var mismatched []string
+	var flushIndex func() error
+	var flushErr error
+	var flushWG sync.WaitGroup
+	flushStarted := false
 	if fastIndex {
-		mm, err := dstRepo.PatchAndVerifyIndex(ctx, dstAbs, qualifiedSet)
+		idxErr := idxFormatErr
+		if idxErr == nil {
+			idxErr = idxPathErr
+		}
+		var mm []string
+		var err error
+		if idxErr != nil {
+			err = idxErr
+		} else {
+			mm, flushIndex, err = dstRepo.PatchAndVerifyIndexPre(ctx, dstAbs, qualifiedSet, idxFormat, idxPath)
+		}
+		if flushIndex != nil {
+			flushWG.Add(1)
+			go func() {
+				defer flushWG.Done()
+				flushErr = flushIndex()
+			}()
+			defer flushWG.Wait()
+			flushStarted = true
+		}
 		if err != nil {
 			fmt.Fprintf(logw, "coworktree: fast index: %v\n", err)
 		} else if len(mm) != 0 {
@@ -552,7 +595,8 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 	if err := resetHardFn(ctx, dstRepo); err != nil {
 		return fatal(fmt.Errorf("reset: %w", err))
 	}
-	payloadRes, perr := payload.Place(ctx, srcRepo, payload.Options{SourceRoot: srcRoot, DestRoot: dstAbs, Strict: strict, Log: logw})
+	prepWG.Wait()
+	payloadRes, perr := payload.Place(ctx, srcRepo, payload.Options{SourceRoot: srcRoot, DestRoot: dstAbs, Strict: strict, Log: logw, Prepared: &prepPrepared})
 	if perr != nil {
 		return fatal(perr)
 	}
@@ -577,6 +621,12 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 	ucancel()
 	if unlockErr != nil {
 		return fatal(fmt.Errorf("unlock: %w", unlockErr))
+	}
+	if flushStarted {
+		flushWG.Wait()
+		if flushErr != nil {
+			return fatal(fmt.Errorf("fast index sync: %w", flushErr))
+		}
 	}
 	mode := stats.Mode
 	if payloadRes.Files != 0 || payloadRes.VenvBuilt {

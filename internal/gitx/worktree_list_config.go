@@ -50,7 +50,7 @@ func plainListConfigFallback(commonDir string) bool {
 
 func envConfigFallback() bool {
 	params := strings.ToLower(os.Getenv("GIT_CONFIG_PARAMETERS"))
-	if strings.Contains(params, "core.abbrev=") || strings.Contains(params, "core.worktree=") || strings.Contains(params, "core.bare=") {
+	if strings.Contains(params, "core.abbrev=") || strings.Contains(params, "core.worktree=") || strings.Contains(params, "core.bare=") || strings.Contains(params, "core.quotepath=") {
 		return true
 	}
 	countStr, ok := os.LookupEnv("GIT_CONFIG_COUNT")
@@ -63,7 +63,7 @@ func envConfigFallback() bool {
 	}
 	for i := 0; count > i; i++ {
 		key := strings.ToLower(os.Getenv("GIT_CONFIG_KEY_" + strconv.Itoa(i)))
-		if key == "core.abbrev" || key == "core.worktree" || key == "core.bare" {
+		if key == "core.abbrev" || key == "core.worktree" || key == "core.bare" || key == "core.quotepath" {
 			return true
 		}
 	}
@@ -126,7 +126,7 @@ func scanGitConfigFile(path string) (bool, []string, bool) {
 			continue
 		}
 		if section == "core" {
-			if key == "abbrev" || key == "worktree" {
+			if key == "abbrev" || key == "worktree" || key == "quotepath" {
 				return true, includes, false
 			}
 			if key == "bare" && configBoolTrue(value, hasEq) {

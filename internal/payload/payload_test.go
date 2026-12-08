@@ -776,3 +776,71 @@ func TestPlaceDirCloneRaceDeletedSelected(t *testing.T) {
 	assertAbsent(t, filepath.Join(dst, "payload", "a.dat"))
 	assertNoStaging(t, dst)
 }
+func joinZ(recs ...string) []byte {
+	var b []byte
+	for _, r := range recs {
+		b = append(b, r...)
+		b = append(b, 0)
+	}
+	return b
+}
+
+func sameStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func TestMergeIntersectionZ(t *testing.T) {
+	cases := []struct {
+		name string
+		a, b []string
+		want []string
+	}{
+		{"sorted intersection", []string{"a.txt", "dir/b.txt", "z.txt"}, []string{"a.txt", "dir/b.txt", "m.txt"}, []string{"a.txt", "dir/b.txt"}},
+		{"empty left", nil, []string{"a.txt"}, nil},
+		{"empty right", []string{"a.txt"}, nil, nil},
+		{"both empty", nil, nil, nil},
+		{"disjoint", []string{"a.txt"}, []string{"b.txt"}, nil},
+		{"identical", []string{"a.txt", "b.txt"}, []string{"a.txt", "b.txt"}, []string{"a.txt", "b.txt"}},
+		{"nested prefixes", []string{"mod/a", "mod/b", "mod-other/c"}, []string{"mod/b", "mod-other/c", "mod2/d"}, []string{"mod/b", "mod-other/c"}},
+	}
+	for _, tc := range cases {
+		got := mergeIntersectionZ(joinZ(tc.a...), joinZ(tc.b...))
+		if !sameStrings(got, tc.want) {
+			t.Fatalf("%s: got %q want %q", tc.name, got, tc.want)
+		}
+		seen := map[string]bool{}
+		for _, s := range got {
+			if seen[s] {
+				t.Fatalf("%s: duplicate in output %q", tc.name, got)
+			}
+			seen[s] = true
+		}
+	}
+}
+
+func TestMapIntersectionZUnsortedFallback(t *testing.T) {
+	a := joinZ("z.txt", "a.txt", "m.txt", "a.txt")
+	b := joinZ("m.txt", "a.txt", "q.txt")
+	if isSortedZ(a) {
+		t.Fatal("a must be unsorted for this test")
+	}
+	got := mapIntersectionZ(a, b)
+	want := []string{"a.txt", "m.txt"}
+	if !sameStrings(got, want) {
+		t.Fatalf("fallback got %q want %q", got, want)
+	}
+	if !isSortedZ(joinZ("a.txt", "b.txt")) {
+		t.Fatal("sorted input must pass isSortedZ")
+	}
+	if isSortedZ(joinZ("b.txt", "a.txt")) {
+		t.Fatal("descending input must fail isSortedZ")
+	}
+}

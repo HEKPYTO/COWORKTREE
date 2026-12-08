@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -137,5 +138,61 @@ func TestNativeListPathOrderParity(t *testing.T) {
 	}
 	if got := nativeList(t, filepath.Join(base, "wt middle")); got != want {
 		t.Fatalf("path order from linked parity\nours:\n%s\nnative:\n%s", got, want)
+	}
+}
+func TestNativeListNonASCIIPathParity(t *testing.T) {
+	repo := makeRepo(t)
+	linked := filepath.Join(t.TempDir(), "wt.é")
+	runGit(t, repo, "worktree", "add", "-q", "-b", "br.unicode", linked)
+	want := runGit(t, repo, "worktree", "list")
+	if !strings.Contains(want, "\\303\\251") {
+		t.Skipf("native git did not C-quote non-ASCII path here: %q", want)
+	}
+	if got := nativeList(t, repo); got != want {
+		t.Fatalf("nonascii parity\nours:\n%s\nnative:\n%s", got, want)
+	}
+	if got := nativeList(t, linked); got != want {
+		t.Fatalf("nonascii linked parity\nours:\n%s\nnative:\n%s", got, want)
+	}
+}
+
+func TestNativeListQuotePathFalseParity(t *testing.T) {
+	repo := makeRepo(t)
+	runGit(t, repo, "config", "core.quotePath", "false")
+	linked := filepath.Join(t.TempDir(), "wt.é")
+	runGit(t, repo, "worktree", "add", "-q", "-b", "br.unicode", linked)
+	want := runGit(t, repo, "worktree", "list")
+	if !strings.Contains(want, "é") {
+		t.Skipf("native git did not honor core.quotePath=false here: %q", want)
+	}
+	if got := nativeList(t, repo); got != want {
+		t.Fatalf("quotepath false parity\nours:\n%s\nnative:\n%s", got, want)
+	}
+	if got := nativeList(t, linked); got != want {
+		t.Fatalf("quotepath false linked parity\nours:\n%s\nnative:\n%s", got, want)
+	}
+}
+
+func TestNativeListSpecialPathParity(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX filename cases")
+	}
+	repo := makeRepo(t)
+	base := t.TempDir()
+	cases := []struct{ name, branch string }{
+		{"wt\"quote", "br-dquote"},
+		{"wt\\back", "br-backslash"},
+		{"wt\ttab", "br-tab"},
+		{"wt\nnewline", "br-newline"},
+		{"wt.é", "br-unicode"},
+		{"wt plain", "br-plain"},
+	}
+	for _, tc := range cases {
+		linked := filepath.Join(base, tc.name)
+		runGit(t, repo, "worktree", "add", "-q", "-b", tc.branch, linked)
+		want := runGit(t, repo, "worktree", "list")
+		if got := nativeList(t, repo); got != want {
+			t.Fatalf("special %q parity\nours:\n%s\nnative:\n%s", tc.name, got, want)
+		}
 	}
 }
