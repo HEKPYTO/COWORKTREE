@@ -208,8 +208,8 @@ func cloneQualified(e Engine, srcRoot, dstRoot string, rels []string) (Stats, er
 	results := make([]result, len(jobs))
 	leaderOK := make([]bool, len(jobs))
 	workers := runtime.NumCPU()
-	if workers > 8 {
-		workers = 8
+	if workers > 4 {
+		workers = 4
 	}
 	if workers > len(jobs) {
 		workers = len(jobs)

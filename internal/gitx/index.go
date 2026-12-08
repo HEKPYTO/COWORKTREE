@@ -369,8 +369,8 @@ func verifyParsed(ctx context.Context, worktreeRoot string, entries []indexEntry
 	bad := make([]bool, len(targets))
 	errs := make([]error, len(targets))
 	workers := runtime.NumCPU()
-	if workers > 8 {
-		workers = 8
+	if workers > 4 {
+		workers = 4
 	}
 	if workers > len(targets) {
 		workers = len(targets)
