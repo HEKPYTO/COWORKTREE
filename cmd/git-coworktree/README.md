@@ -14,6 +14,21 @@ Binary entrypoint for `git coworktree`. The binary is named
   destination filesystems, probe result, strict state, and warnings.
   It creates no worktree and exits nonzero outside a repository or on
   an unsupported git version.
+- `list --sizes` prints path, branch or detached head, apparent
+  bytes, and disk bytes per worktree, excluding each worktree's
+  `.git` entry. Plain `list` stays byte-identical to native git.
+- `prune` extensions `--older-than DURATION`, `--merged`, and
+  `--max-size BYTES` require `--dry-run`. They print candidates and
+  refusals (dirty worktrees always refused) and remove nothing.
+  Without an extension flag, `prune` passes through to native git.
+- `claude-worktree-create` is the Claude WorktreeCreate hook
+  adapter. It reads stdin JSON with common fields plus `name`, creates
+  `REPO/.claude/worktrees/NAME` on branch `worktree-NAME` at `HEAD`
+  through the seeded add path (payload policy included), logs to
+  stderr, and prints the destination path as the last non-empty
+  stdout line. Register it in Claude settings as a command hook with
+  command `git coworktree claude-worktree-create`, and add
+  `.claude/worktrees/` to `.gitignore`.
 - Every other invocation passes through to native `git worktree` with
   stdout, stderr, environment, and exit code preserved. On unix the
   passthrough replaces the process (`syscall.Exec`); on Windows it runs

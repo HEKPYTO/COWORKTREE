@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"coworktree/internal/gitx"
+	"coworktree/internal/hook"
 	"coworktree/internal/lifecycle"
 	"coworktree/internal/policy"
 	"coworktree/internal/seed"
@@ -88,6 +89,9 @@ func NeedsPassthrough(ctx context.Context, args []string) bool {
 	if len(args) != 0 && args[0] == "doctor" {
 		return false
 	}
+	if len(args) != 0 && args[0] == "claude-worktree-create" {
+		return false
+	}
 	if isListSizes(args) {
 		return false
 	}
@@ -136,6 +140,13 @@ func runGitWorktree(ctx context.Context, args []string, stdin io.Reader, stdout,
 func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) != 0 && args[0] == "doctor" {
 		return runDoctor(ctx, args, stdout, stderr)
+	}
+	if len(args) != 0 && args[0] == "claude-worktree-create" {
+		if len(args) != 1 {
+			fmt.Fprintln(stderr, "usage: git coworktree claude-worktree-create")
+			return 2
+		}
+		return hook.Run(ctx, stdin, stdout, stderr)
 	}
 	if isListSizes(args) {
 		return runListSizes(ctx, stdout, stderr)
