@@ -102,11 +102,11 @@ func GenerateFixture(root string, cfg FixtureConfig) error {
 	if err := os.Link(first, filepath.Join(pkgDir, "f00000_hardlink.dat")); err != nil {
 		return err
 	}
-	if err := os.Symlink("f00000.dat", filepath.Join(pkgDir, "link_rel")); err != nil {
+	if err := os.Symlink("f00000.dat", filepath.Join(pkgDir, "link_rel")); err != nil && runtime.GOOS != "windows" {
 		return err
 	}
 	absTarget := filepath.Join(pkgDir, "f00001.dat")
-	if err := os.Symlink(absTarget, filepath.Join(pkgDir, "link_abs")); err != nil {
+	if err := os.Symlink(absTarget, filepath.Join(pkgDir, "link_abs")); err != nil && runtime.GOOS != "windows" {
 		return err
 	}
 	sparse, err := os.Create(filepath.Join(pkgDir, "sparse.dat"))
