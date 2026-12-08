@@ -438,3 +438,32 @@ func TestConfigStringDefault(t *testing.T) {
 		t.Fatalf("eol = %q err %v want crlf", got, err)
 	}
 }
+func TestPatchAndVerifyIndexPreFlushError(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("stat patch unsupported on windows")
+	}
+	ctx := context.Background()
+	src, dst, dstRepo := makePatchFixture(t)
+	copyInto(t, src, dst, "tracked.txt")
+	qualified := map[string]bool{"tracked.txt": true}
+	path, err := dstRepo.IndexPath(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, flush, err := dstRepo.PatchAndVerifyIndexPre(ctx, dst, qualified, "sha1", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if flush == nil {
+		t.Fatal("flush must not be nil")
+	}
+	if err := flush(); err != nil {
+		t.Fatalf("flush on existing index: %v", err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := flush(); err == nil {
+		t.Fatal("flush on missing index must error")
+	}
+}
