@@ -109,6 +109,7 @@ func makeRepo(t *testing.T) string {
 	runGit(t, dir, "init", "-q")
 	runGit(t, dir, "config", "user.email", "test@example.invalid")
 	runGit(t, dir, "config", "user.name", "Test")
+	runGit(t, dir, "config", "core.autocrlf", "false")
 	if err := os.WriteFile(filepath.Join(dir, "f.txt"), []byte("hello\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -363,7 +364,7 @@ func TestRunLifecycleAndHookDispatch(t *testing.T) {
 	if r, err := filepath.EvalSymlinks(repo); err == nil {
 		resolvedRepo = r
 	}
-	if !strings.Contains(stdout.String(), resolvedRepo) {
+	if !strings.Contains(filepath.ToSlash(stdout.String()), filepath.ToSlash(resolvedRepo)) {
 		t.Fatalf("sizes missing repo: %q", stdout.String())
 	}
 	stdout.Reset()

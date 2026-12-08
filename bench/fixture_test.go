@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -79,7 +80,7 @@ func TestGenerateFixture(t *testing.T) {
 		t.Fatalf("sparse size = %d err %v", info.Size(), err)
 	}
 	execInfo, err := os.Stat(filepath.Join(root, "node_modules", "pkg", "exec.sh"))
-	if err != nil || execInfo.Mode()&0o111 == 0 {
+	if err != nil || (runtime.GOOS != "windows" && execInfo.Mode()&0o111 == 0) {
 		t.Fatalf("exec.sh mode = %v err %v", execInfo.Mode(), err)
 	}
 	tool, err := os.ReadFile(filepath.Join(root, "venv", "bin", "tool"))
