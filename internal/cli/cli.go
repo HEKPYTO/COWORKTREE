@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"coworktree/internal/engine"
 	"coworktree/internal/gitx"
 	"coworktree/internal/hook"
 	"coworktree/internal/lifecycle"
@@ -203,20 +204,16 @@ func runSeedAdd(ctx context.Context, args []string, stdin io.Reader, stdout, std
 	cwd, err := os.Getwd()
 	if err != nil {
 		fmt.Fprintf(stderr, "coworktree: %v\n", err)
-		fmt.Fprintln(stdout, "(refused) files=0 payload_files=0 apparent=0B payload_apparent=0B disk=0B")
+		fmt.Fprint(stdout, seed.Result{Mode: engine.Refused}.Summary())
 		return 1
 	}
 	res, err := seed.Add(ctx, cwd, req)
 	if err != nil {
 		fmt.Fprintf(stderr, "coworktree: %v\n", err)
-		fmt.Fprintln(stdout, "(refused) files=0 payload_files=0 apparent=0B payload_apparent=0B disk=0B")
+		fmt.Fprint(stdout, seed.Result{Mode: engine.Refused}.Summary())
 		return 1
 	}
-	var used uint64
-	if res.DiskBefore > res.DiskAfter {
-		used = res.DiskBefore - res.DiskAfter
-	}
-	fmt.Fprintf(stdout, "(%s) files=%d payload_files=%d apparent=%dB payload_apparent=%dB disk=%dB\n", res.Mode.String(), res.Files, res.PayloadFiles, res.Apparent, res.PayloadApparent, used)
+	fmt.Fprint(stdout, res.Summary())
 	return 0
 }
 

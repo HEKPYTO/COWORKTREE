@@ -41,6 +41,17 @@ type Result struct {
 	fastIndexed     bool
 }
 
+func (r Result) DiskUsed() uint64 {
+	if r.DiskBefore > r.DiskAfter {
+		return r.DiskBefore - r.DiskAfter
+	}
+	return 0
+}
+
+func (r Result) Summary() string {
+	return fmt.Sprintf("(%s) files=%d payload_files=%d apparent=%dB payload_apparent=%dB disk=%dB\n", r.Mode.String(), r.Files, r.PayloadFiles, r.Apparent, r.PayloadApparent, r.DiskUsed())
+}
+
 func resolveFastIndex(ctx context.Context, repo gitx.Repo, req Request, logw io.Writer) bool {
 	if req.FastIndex != nil {
 		return *req.FastIndex
