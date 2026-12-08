@@ -199,7 +199,11 @@ gh release download "$tag" --repo "$repo" --dir "$tmp" \
   --pattern "$asset" --pattern "*_checksums.txt"
 line=$(sed -n "\|  ${asset}$|p" "$tmp"/*_checksums.txt)
 [ -n "$line" ] || { echo "checksum entry missing" >&2; exit 1; }
-printf '%s\n' "$line" | (cd "$tmp" && shasum -a 256 -c -)
+if command -v sha256sum >/dev/null 2>&1; then
+  printf '%s\n' "$line" | (cd "$tmp" && sha256sum -c -)
+else
+  printf '%s\n' "$line" | (cd "$tmp" && shasum -a 256 -c -)
+fi
 tar -xzf "$tmp/$asset" -C "$tmp"
 install -m 0755 "$tmp/git-coworktree_${ver}_${os}_${arch}/git-coworktree" \
   "$HOME/.local/bin/git-coworktree"
