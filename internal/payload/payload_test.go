@@ -332,19 +332,25 @@ func TestPlaceAtomicFailureSkipsTopAndCleansStaging(t *testing.T) {
 
 func makeVenvSource(t *testing.T) (string, string) {
 	t.Helper()
+	return makeVenvSourceNamed(t, ".venv")
+}
+
+func makeVenvSourceNamed(t *testing.T, venvName string) (string, string) {
+	t.Helper()
 	src := filepath.Join(t.TempDir(), "src")
 	dst := filepath.Join(t.TempDir(), "dst")
 	if err := os.MkdirAll(dst, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	initRepo(t, src)
-	writeFile(t, filepath.Join(src, ".gitignore"), ".venv/\npayload/\n")
-	writeFile(t, filepath.Join(src, ".worktreeinclude"), ".venv/\npayload/\n")
+	writeFile(t, filepath.Join(src, ".gitignore"), venvName+"/\npayload/\n")
+	writeFile(t, filepath.Join(src, ".worktreeinclude"), venvName+"/\npayload/\n")
 	writeFile(t, filepath.Join(src, "tracked.txt"), "tracked\n")
 	commitAll(t, src)
-	writeFile(t, filepath.Join(src, ".venv", "pyvenv.cfg"), "home = /bin\n")
-	writeFile(t, filepath.Join(src, ".venv", "bin", "activate"), "activate\n")
-	writeFile(t, filepath.Join(src, ".venv", "bin", "tool"), "transplanted\n")
+	venvSrc := filepath.Join(src, filepath.FromSlash(venvName))
+	writeFile(t, filepath.Join(venvSrc, "pyvenv.cfg"), "home = /bin\n")
+	writeFile(t, filepath.Join(venvSrc, "bin", "activate"), "activate\n")
+	writeFile(t, filepath.Join(venvSrc, "bin", "tool"), "transplanted\n")
 	writeFile(t, filepath.Join(src, "payload", "env.txt"), "env\n")
 	return src, dst
 }
@@ -359,9 +365,9 @@ func writeFakeUV(t *testing.T, script string) string {
 	return binDir
 }
 
-const fakeUVGood = "#!/bin/sh\nmkdir -p .venv/bin\nprintf '#!/bin/sh\\necho %s\\n' \"$PWD/.venv\" > .venv/bin/python\nchmod +x .venv/bin/python\nprintf 'home = /bin\\n' > .venv/pyvenv.cfg\n"
+const fakeUVGood = "#!/bin/sh\ntarget=${UV_PROJECT_ENVIRONMENT:-$PWD/.venv}\nmkdir -p \"$target/bin\"\nprintf '#!/bin/sh\\necho %s\\n' \"$target\" > \"$target/bin/python\"\nchmod +x \"$target/bin/python\"\nprintf 'home = /bin\\n' > \"$target/pyvenv.cfg\"\n"
 
-const fakeUVBadPrefix = "#!/bin/sh\nmkdir -p .venv/bin\nprintf '#!/bin/sh\\necho /elsewhere/prefix\\n' > .venv/bin/python\nchmod +x .venv/bin/python\nprintf 'home = /bin\\n' > .venv/pyvenv.cfg\n"
+const fakeUVBadPrefix = "#!/bin/sh\ntarget=${UV_PROJECT_ENVIRONMENT:-$PWD/.venv}\nmkdir -p \"$target/bin\"\nprintf '#!/bin/sh\\necho /elsewhere/prefix\\n' > \"$target/bin/python\"\nchmod +x \"$target/bin/python\"\nprintf 'home = /bin\\n' > \"$target/pyvenv.cfg\"\n"
 
 func TestPlaceVenvRebuiltWithFakeUV(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -503,5 +509,86 @@ func TestPlaceDoesNotWriteThroughDestinationSymlink(t *testing.T) {
 		if info.Mode()&os.ModeSymlink == 0 {
 			t.Fatal("destination data must remain a symlink")
 		}
+	}
+}
+
+func TestPlaceVenvNamedDirRebuiltAtDetectedRoot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake uv script requires unix")
+	}
+	for _, name := range []string{"venv", "backend/.venv"} {
+		src, dst := makeVenvSourceNamed(t, name)
+		binDir := writeFakeUV(t, fakeUVGood)
+		t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+		var log bytes.Buffer
+		res, err := place(t, src, dst, false, &log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !res.VenvBuilt {
+			t.Fatalf("%s venv not built log=%q", name, log.String())
+		}
+		venvDest := filepath.Join(dst, filepath.FromSlash(name))
+		assertAbsent(t, filepath.Join(dst, ".venv"))
+		assertAbsent(t, filepath.Join(venvDest, "bin", "tool"))
+		out, err := exec.Command(filepath.Join(venvDest, "bin", "python"), "-c", "import sys; print(sys.prefix)").Output()
+		if err != nil {
+			t.Fatalf("%s python: %v log=%q", name, err, log.String())
+		}
+		gotPrefix := strings.TrimSpace(string(out))
+		wantPrefix := venvDest
+		if resolvedGot, err := filepath.EvalSymlinks(gotPrefix); err == nil {
+			gotPrefix = resolvedGot
+		}
+		if resolvedWant, err := filepath.EvalSymlinks(wantPrefix); err == nil {
+			wantPrefix = resolvedWant
+		}
+		if gotPrefix != wantPrefix {
+			t.Fatalf("%s prefix = %q want %q", name, gotPrefix, wantPrefix)
+		}
+	}
+}
+
+func TestPlaceVenvNamedDirMismatchRemovesTarget(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake uv script requires unix")
+	}
+	src, dst := makeVenvSourceNamed(t, "venv")
+	binDir := writeFakeUV(t, fakeUVBadPrefix)
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	var log bytes.Buffer
+	res, err := place(t, src, dst, false, &log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.VenvBuilt {
+		t.Fatal("mismatched venv must not count as built")
+	}
+	assertAbsent(t, filepath.Join(dst, "venv"))
+	assertAbsent(t, filepath.Join(dst, ".venv"))
+	if !strings.Contains(log.String(), "verification failed") {
+		t.Fatalf("log missing verification notice: %q", log.String())
+	}
+}
+
+func TestVenvProjectRoot(t *testing.T) {
+	root := t.TempDir()
+	backend := filepath.Join(root, "backend")
+	if err := os.MkdirAll(backend, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(backend, "pyproject.toml"), "[project]\n")
+	if got := venvProjectRoot(root, filepath.Join(backend, ".venv")); got != backend {
+		t.Fatalf("backend project root = %q want %q", got, backend)
+	}
+	if got := venvProjectRoot(root, filepath.Join(root, "venv")); got != root {
+		t.Fatalf("root project root = %q want %q", got, root)
+	}
+	writeFile(t, filepath.Join(root, "uv.lock"), "")
+	if got := venvProjectRoot(root, filepath.Join(root, "venv")); got != root {
+		t.Fatalf("lockfile project root = %q want %q", got, root)
+	}
+	if got := venvProjectRoot(root, filepath.Join(backend, ".venv")); got != backend {
+		t.Fatalf("nearest project root = %q want %q", got, backend)
 	}
 }

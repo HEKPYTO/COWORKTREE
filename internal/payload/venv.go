@@ -78,6 +78,27 @@ func sameResolvedDir(a string, b string) bool {
 	return aa == bb
 }
 
+func venvProjectRoot(destRoot string, venvDest string) string {
+	destRoot = filepath.Clean(destRoot)
+	dir := filepath.Dir(filepath.Clean(venvDest))
+	for {
+		if _, err := os.Lstat(filepath.Join(dir, "pyproject.toml")); err == nil {
+			return dir
+		}
+		if _, err := os.Lstat(filepath.Join(dir, "uv.lock")); err == nil {
+			return dir
+		}
+		if dir == destRoot {
+			return destRoot
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return destRoot
+		}
+		dir = parent
+	}
+}
+
 func rebuildVenv(ctx context.Context, opts Options, log io.Writer, venvRoot string) (bool, error) {
 	uvPath, err := exec.LookPath("uv")
 	if err != nil {
@@ -85,13 +106,24 @@ func rebuildVenv(ctx context.Context, opts Options, log io.Writer, venvRoot stri
 		return false, nil
 	}
 	venvDest := filepath.Join(opts.DestRoot, filepath.FromSlash(venvRoot))
+	projectRoot := venvProjectRoot(opts.DestRoot, venvDest)
+	defaultEnv := filepath.Join(projectRoot, ".venv")
+	_, defaultErr := os.Lstat(defaultEnv)
+	defaultExisted := defaultErr == nil
+	removeCreated := func() {
+		_ = os.RemoveAll(venvDest)
+		if !defaultExisted && defaultEnv != venvDest {
+			_ = os.RemoveAll(defaultEnv)
+		}
+	}
 	var out bytes.Buffer
 	cmd := exec.CommandContext(ctx, uvPath, "sync")
-	cmd.Dir = opts.DestRoot
+	cmd.Dir = projectRoot
+	cmd.Env = append(os.Environ(), "UV_PROJECT_ENVIRONMENT="+venvDest)
 	cmd.Stdout = &out
 	cmd.Stderr = &out
 	if err := cmd.Run(); err != nil {
-		_ = os.RemoveAll(venvDest)
+		removeCreated()
 		fmt.Fprintf(log, "coworktree: payload: venv %s rebuild failed: %v: %s\n", venvRoot, err, strings.TrimSpace(out.String()))
 		if opts.Strict {
 			return false, fmt.Errorf("venv rebuild: %w", err)
@@ -102,11 +134,14 @@ func rebuildVenv(ctx context.Context, opts Options, log io.Writer, venvRoot stri
 	if err == nil {
 		prefix := strings.TrimSpace(string(prefixBytes))
 		if sameResolvedDir(prefix, venvDest) {
+			if !defaultExisted && defaultEnv != venvDest {
+				_ = os.RemoveAll(defaultEnv)
+			}
 			fmt.Fprintf(log, "coworktree: payload: venv %s rebuilt with uv\n", venvRoot)
 			return true, nil
 		}
 	}
-	_ = os.RemoveAll(venvDest)
+	removeCreated()
 	fmt.Fprintf(log, "coworktree: payload: venv %s verification failed, removed rebuilt venv\n", venvRoot)
 	if opts.Strict {
 		return false, fmt.Errorf("venv verification failed for %s", venvRoot)
