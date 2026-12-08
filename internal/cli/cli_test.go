@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -109,6 +110,7 @@ func makeRepo(t *testing.T) string {
 	runGit(t, dir, "init", "-q")
 	runGit(t, dir, "config", "user.email", "test@example.invalid")
 	runGit(t, dir, "config", "user.name", "Test")
+	runGit(t, dir, "config", "core.autocrlf", "false")
 	if err := os.WriteFile(filepath.Join(dir, "f.txt"), []byte("hello\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -363,7 +365,7 @@ func TestRunLifecycleAndHookDispatch(t *testing.T) {
 	if r, err := filepath.EvalSymlinks(repo); err == nil {
 		resolvedRepo = r
 	}
-	if !strings.Contains(stdout.String(), resolvedRepo) {
+	if !strings.Contains(filepath.ToSlash(stdout.String()), filepath.ToSlash(resolvedRepo)) {
 		t.Fatalf("sizes missing repo: %q", stdout.String())
 	}
 	stdout.Reset()
@@ -381,7 +383,11 @@ func TestRunLifecycleAndHookDispatch(t *testing.T) {
 	if !strings.HasPrefix(stdout.String(), "path\tverdict\treason\tapparent_bytes\tdisk_bytes\n") {
 		t.Fatalf("prune output = %q", stdout.String())
 	}
-	input := `{"hook_event_name":"WorktreeCreate","cwd":"` + repo + `","name":"clihk"}`
+	inputData, err := json.Marshal(map[string]string{"hook_event_name": "WorktreeCreate", "cwd": repo, "name": "clihk"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := string(inputData)
 	stdout.Reset()
 	stderr.Reset()
 	code = Run(context.Background(), []string{"claude-worktree-create"}, strings.NewReader(input), &stdout, &stderr)

@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"coworktree/internal/engine"
+	"coworktree/internal/gitx"
 )
 
 func assertNoRemains(t *testing.T, repo, dst, branch string) {
@@ -43,21 +44,50 @@ func assertNoRemains(t *testing.T, repo, dst, branch string) {
 	}
 }
 
-func TestAddInterruptDuringCreationCleansUp(t *testing.T) {
+func TestAddFailureAfterRegistrationCleansUp(t *testing.T) {
+	repo := makeRepo(t)
+	dst := filepath.Join(t.TempDir(), "wt")
+	orig := worktreeAddFn
+	worktreeAddFn = func(ctx context.Context, r gitx.Repo, path, commit, branch string, branchForce, detach, force bool) error {
+		if err := orig(ctx, r, path, commit, branch, branchForce, detach, force); err != nil {
+			return err
+		}
+		return errors.New("injected post-registration add failure")
+	}
+	t.Cleanup(func() { worktreeAddFn = orig })
+	if _, err := Add(context.Background(), repo, Request{Path: dst, Branch: "regfail"}); err == nil {
+		t.Fatal("expected post-registration add failure")
+	}
+	assertNoRemains(t, repo, dst, "regfail")
+}
+func TestAddInterruptAfterRegistrationCleansUp(t *testing.T) {
 	repo := makeRepo(t)
 	dst := filepath.Join(t.TempDir(), "wt")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	orig := probeDestination
-	probeDestination = func(eng engine.Engine, dst string) error {
+	orig := worktreeAddFn
+	worktreeAddFn = func(cctx context.Context, r gitx.Repo, path, commit, branch string, branchForce, detach, force bool) error {
+		err := orig(cctx, r, path, commit, branch, branchForce, detach, force)
 		cancel()
-		return nil
+		return err
 	}
-	t.Cleanup(func() { probeDestination = orig })
-	if _, err := Add(ctx, repo, Request{Path: dst, Branch: "createcancel"}); err == nil {
-		t.Fatal("expected interrupt during creation to fail")
+	t.Cleanup(func() { worktreeAddFn = orig })
+	if _, err := Add(ctx, repo, Request{Path: dst, Branch: "regcancel"}); err == nil {
+		t.Fatal("expected interrupt after registration to fail")
 	}
-	assertNoRemains(t, repo, dst, "createcancel")
+	assertNoRemains(t, repo, dst, "regcancel")
+}
+func TestIsRegisteredWorktreeParsesPorcelainZ(t *testing.T) {
+	repo := makeRepo(t)
+	dst := filepath.Join(t.TempDir(), "wt-registered")
+	runGit(t, repo, "worktree", "add", "--detach", dst, "HEAD")
+	if !isRegisteredWorktree(context.Background(), gitx.New(repo), dst) {
+		t.Fatal("registered worktree not detected")
+	}
+	missing := filepath.Join(t.TempDir(), "wt-absent")
+	if isRegisteredWorktree(context.Background(), gitx.New(repo), missing) {
+		t.Fatal("absent worktree reported registered")
+	}
 }
 
 func TestAddInterruptDuringCloneCleansUp(t *testing.T) {
@@ -326,19 +356,23 @@ func TestConcurrentAddsSamePathOneWinner(t *testing.T) {
 	}
 }
 
-func TestAddSourceMutationDuringQualificationNotTorn(t *testing.T) {
+func TestAddSourceMutationAfterQualificationNotTorn(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fast index unsupported on windows")
 	}
 	repo := makeRepo(t)
-	orig := probeDestination
-	probeDestination = func(eng engine.Engine, dst string) error {
-		if err := os.WriteFile(filepath.Join(repo, "tracked.txt"), []byte("mutated-during-qualification\n"), 0o644); err != nil {
-			return err
+	orig := qualifyFn
+	qualifyFn = func(ctx context.Context, r gitx.Repo, srcRoot string) ([]string, error) {
+		rels, err := orig(ctx, r, srcRoot)
+		if err != nil {
+			return rels, err
 		}
-		return nil
+		if werr := os.WriteFile(filepath.Join(repo, "tracked.txt"), []byte("mutated-after-qualification\n"), 0o644); werr != nil {
+			return rels, werr
+		}
+		return rels, nil
 	}
-	t.Cleanup(func() { probeDestination = orig })
+	t.Cleanup(func() { qualifyFn = orig })
 	dst := filepath.Join(t.TempDir(), "wt-mutated")
 	if _, err := Add(context.Background(), repo, Request{Path: dst, Branch: "mutqual"}); err != nil {
 		t.Fatal(err)
@@ -358,7 +392,7 @@ func TestAddSourceMutationDuringQualificationNotTorn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(src) != "mutated-during-qualification\n" {
+	if string(src) != "mutated-after-qualification\n" {
 		t.Fatalf("source mutation lost: %q", src)
 	}
 }

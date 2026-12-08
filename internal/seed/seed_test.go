@@ -45,6 +45,7 @@ func makeRepo(t *testing.T) string {
 	runGit(t, dir, "init", "-q")
 	runGit(t, dir, "config", "user.email", "test@example.invalid")
 	runGit(t, dir, "config", "user.name", "Test")
+	runGit(t, dir, "config", "core.autocrlf", "false")
 	runGit(t, dir, "config", "filter.custom.smudge", "cat")
 	writeFile(t, filepath.Join(dir, ".gitattributes"), "filtered.bin filter=custom\n")
 	writeFile(t,
@@ -338,6 +339,7 @@ func makePayloadRepo(t *testing.T) string {
 	runGit(t, dir, "init", "-q")
 	runGit(t, dir, "config", "user.email", "test@example.invalid")
 	runGit(t, dir, "config", "user.name", "Test")
+	runGit(t, dir, "config", "core.autocrlf", "false")
 	writeFile(t, filepath.Join(dir, ".gitignore"), "*.log\npayload/\n")
 	writeFile(t, filepath.Join(dir, ".worktreeinclude"), "payload/\nfoo/new.log\n")
 	writeFile(t, filepath.Join(dir, "tracked.txt"), "tracked\n")

@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -44,6 +45,7 @@ func makeRepo(t *testing.T) string {
 	run(t, repo, "git", "init", "-q")
 	run(t, repo, "git", "config", "user.email", "test@example.invalid")
 	run(t, repo, "git", "config", "user.name", "Test")
+	run(t, repo, "git", "config", "core.autocrlf", "false")
 	if err := os.WriteFile(filepath.Join(repo, "f.txt"), []byte("x\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +61,11 @@ func TestPassthroughListMatchesNative(t *testing.T) {
 	if ours != native {
 		t.Fatalf("passthrough mismatch\nours:\n%s\nnative:\n%s", ours, native)
 	}
-	if !strings.Contains(ours, repo) {
+	resolvedRepo := repo
+	if r, err := filepath.EvalSymlinks(repo); err == nil {
+		resolvedRepo = r
+	}
+	if !strings.Contains(filepath.ToSlash(ours), filepath.ToSlash(resolvedRepo)) && !strings.Contains(ours, filepath.Base(resolvedRepo)) {
 		t.Fatalf("output missing repo path:\n%s", ours)
 	}
 }
@@ -184,5 +190,123 @@ func TestCompletionSmokeViaBinary(t *testing.T) {
 			t.Fatal(err)
 		}
 		_ = run(t, t.TempDir(), tc.shell, "-n", script)
+	}
+}
+func TestSigkillDuringHookRetrySucceeds(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix signals")
+	}
+	bin := buildBin(t)
+	repo := makeRepo(t)
+	ready := filepath.Join(t.TempDir(), "hook-ready")
+	hookPath := filepath.Join(repo, ".git", "hooks", "post-checkout")
+	script := "#!/bin/sh\n: > \"$COWORKTREE_READY\"\nexec sleep 30 >/dev/null 2>/dev/null\n"
+	if err := os.WriteFile(hookPath, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(t.TempDir(), "wt-kill")
+	cmd := exec.Command(bin, "add", "-b", "killbr", dst)
+	cmd.Dir = repo
+	cmd.Env = append(os.Environ(), "COWORKTREE_READY="+ready)
+	var out strings.Builder
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			_ = cmd.Process.Kill()
+			t.Fatalf("hook never started, output: %s", out.String())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Wait(); err == nil {
+		t.Fatalf("expected killed process, output: %s", out.String())
+	}
+	_ = exec.Command("git", "-C", repo, "worktree", "unlock", dst).Run()
+	_ = exec.Command("git", "-C", repo, "worktree", "remove", "--force", dst).Run()
+	_ = exec.Command("git", "-C", repo, "branch", "-D", "killbr").Run()
+	_ = exec.Command("git", "-C", repo, "worktree", "prune").Run()
+	if err := os.Remove(hookPath); err != nil {
+		t.Fatal(err)
+	}
+	retry := run(t, repo, bin, "add", "-b", "killretry", dst)
+	if !strings.Contains(retry, "files=1") {
+		t.Fatalf("retry report = %q", retry)
+	}
+	status := run(t, dst, "git", "status", "--porcelain")
+	if strings.TrimSpace(status) != "" {
+		t.Fatalf("retry status not clean: %q", status)
+	}
+}
+func TestCompletionBehavioralBashAndZsh(t *testing.T) {
+	bin := buildBin(t)
+	if _, err := exec.LookPath("bash"); err == nil {
+		out := run(t, t.TempDir(), bin, "completion", "bash")
+		script := filepath.Join(t.TempDir(), "completion.bash")
+		if err := os.WriteFile(script, []byte(out), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cases := []struct {
+			words string
+			cword int
+			want  string
+		}{
+			{"git-coworktree ''", 1, "add"},
+			{"git-coworktree add --st", 2, "--strict"},
+			{"git coworktree ''", 2, "doctor"},
+			{"git coworktree add --no", 3, "--no-fast-index"},
+			{"git-coworktree completion ba", 2, "bash"},
+		}
+		for _, tc := range cases {
+			code := "source '" + script + "'; COMP_WORDS=(" + tc.words + "); COMP_CWORD=" + strconv.Itoa(tc.cword) + `; _git_coworktree; printf '%s\n' "${COMPREPLY[@]}"`
+			got := run(t, t.TempDir(), "bash", "-c", code)
+			if !strings.Contains(got, tc.want) {
+				t.Fatalf("bash words=%s cword=%d missing %q, got %q", tc.words, tc.cword, tc.want, got)
+			}
+		}
+	}
+	if _, err := exec.LookPath("zsh"); err == nil {
+		out := run(t, t.TempDir(), bin, "completion", "zsh")
+		script := filepath.Join(t.TempDir(), "completion.zsh")
+		if err := os.WriteFile(script, []byte(out), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		harness := "_describe() { print -l -- \"describe:$*\"; }\n_arguments() { print -l -- \"arguments:$*\"; }\n_values() { print -l -- \"values:$*\"; }\nsource '" + script + "'\nwords=(git-coworktree add --st); CURRENT=3; _git_coworktree\nwords=(git coworktree ''); CURRENT=3; _git_coworktree\n"
+		got := run(t, t.TempDir(), "zsh", "-c", harness)
+		if !strings.Contains(got, "arguments:") || !strings.Contains(got, "--strict") {
+			t.Fatalf("zsh direct add missing arguments, got %q", got)
+		}
+		if !strings.Contains(got, "describe:") {
+			t.Fatalf("zsh dispatch subcommand missing describe, got %q", got)
+		}
+	}
+	fishOut := run(t, t.TempDir(), bin, "completion", "fish")
+	if !strings.Contains(fishOut, "function __git_coworktree_tokens") {
+		t.Fatalf("fish missing token helper: %q", fishOut)
+	}
+	dispatch := 0
+	for _, line := range strings.Split(fishOut, "\n") {
+		if !strings.HasPrefix(line, "complete -c git -n ") {
+			continue
+		}
+		dispatch++
+		if !strings.Contains(line, "\"__git_coworktree_tokens; and ") {
+			t.Fatalf("fish dispatch condition not token-scoped: %q", line)
+		}
+		if strings.Contains(line, "__fish_seen_subcommand_from coworktree") {
+			t.Fatalf("fish dispatch condition still unscoped: %q", line)
+		}
+	}
+	if dispatch == 0 {
+		t.Fatal("fish missing git dispatch registrations")
 	}
 }

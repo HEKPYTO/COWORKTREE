@@ -2,9 +2,11 @@ package lifecycle
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -70,6 +72,7 @@ func TestListSizesCoworktreeFixture(t *testing.T) {
 	runGit(t, repo, "init", "-q")
 	runGit(t, repo, "config", "user.email", "test@example.invalid")
 	runGit(t, repo, "config", "user.name", "Test")
+	runGit(t, repo, "config", "core.autocrlf", "false")
 	if err := os.WriteFile(filepath.Join(repo, "a.txt"), []byte("hello\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -110,8 +113,12 @@ func TestListSizesCoworktreeFixture(t *testing.T) {
 	if link.Branch != "sizetest" {
 		t.Fatalf("linked branch = %q", link.Branch)
 	}
-	if link.Apparent != 18+8192+5 {
-		t.Fatalf("linked apparent = %d want %d", link.Apparent, 18+8192+5)
+	wantLinked := int64(18 + 8192)
+	if runtime.GOOS != "windows" {
+		wantLinked += 5
+	}
+	if link.Apparent != wantLinked {
+		t.Fatalf("linked apparent = %d want %d", link.Apparent, wantLinked)
 	}
 	for _, row := range rows {
 		if row.Disk > row.Apparent+3*4096 {
@@ -125,7 +132,7 @@ func TestListSizesCoworktreeFixture(t *testing.T) {
 	if !strings.HasPrefix(out, "path\tbranch.head\tapparent_bytes\tdisk_bytes\n") {
 		t.Fatalf("format header = %q", out)
 	}
-	if !strings.Contains(out, "\tsizetest\t8215\t") {
+	if want := fmt.Sprintf("\tsizetest\t%d\t", wantLinked); !strings.Contains(out, want) {
 		t.Fatalf("format missing linked row: %q", out)
 	}
 }
