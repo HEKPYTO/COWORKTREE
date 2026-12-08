@@ -151,6 +151,11 @@ if (-not (Test-Path $bash)) {
 $env:SMOKE_REQUIRE = 'reflink'
 $env:SMOKE_WORK = ($letter + ':/smoke-work')
 $env:SMOKE_BIN = (Join-Path $PWD.Path 'git-coworktree.exe')
+Log "doctor dest on ReFS volume:"
+& $env:SMOKE_BIN doctor ($letter + ':\') 2>&1 | Tee-Object -FilePath $result -Append
+Log ("doctor exit: " + $LASTEXITCODE)
+$env:SMOKE_MIN_FILE_BYTES = '65536'
+Log "smoke fixture min file bytes: 65536"
 if (-not (Test-Path $env:SMOKE_BIN)) {
   Detach-Vhd
   Fail "binary missing at $env:SMOKE_BIN"
