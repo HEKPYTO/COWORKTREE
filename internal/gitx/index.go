@@ -277,16 +277,27 @@ func (r Repo) PatchIndexStat(ctx context.Context, worktreeRoot string, qualified
 // for qualified entries, probing object format and index path once and
 // parsing the index once. It returns mismatched entry paths.
 func (r Repo) PatchAndVerifyIndex(ctx context.Context, worktreeRoot string, qualified map[string]bool) ([]string, error) {
-	format, err := r.ObjectFormat(ctx)
-	if err != nil {
-		return nil, err
+	var format, path string
+	var formatErr, pathErr error
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		format, formatErr = r.ObjectFormat(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		path, pathErr = r.IndexPath(ctx)
+	}()
+	wg.Wait()
+	if formatErr != nil {
+		return nil, formatErr
 	}
 	if format != "sha1" {
 		return nil, fmt.Errorf("%w: object format %s", errIndexUnsupported, format)
 	}
-	path, err := r.IndexPath(ctx)
-	if err != nil {
-		return nil, err
+	if pathErr != nil {
+		return nil, pathErr
 	}
 	info, err := os.Stat(path)
 	if err != nil {

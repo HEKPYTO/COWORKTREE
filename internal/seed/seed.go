@@ -266,14 +266,15 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 	defer unlockDst()
 	srcRepo := gitx.New(srcRoot)
 	strict := req.Strict
+	var strictVal bool
+	var strictErr error
+	var strictWG sync.WaitGroup
 	if !strict {
-		v, cerr := srcRepo.ConfigBool(ctx, "coworktree.strict")
-		if cerr != nil {
-			return Result{Mode: engine.Refused}, fmt.Errorf("coworktree.strict: %w", cerr)
-		}
-		if v {
-			strict = true
-		}
+		strictWG.Add(1)
+		go func() {
+			defer strictWG.Done()
+			strictVal, strictErr = srcRepo.ConfigBool(ctx, "coworktree.strict")
+		}()
 	}
 	var branchList []string
 	var branchErr error
@@ -289,6 +290,13 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 		rels = nil
 	}
 	blockedFiles, blockedDirs, preflightWarnings, _ := policy.Blocked(srcRoot, rels)
+	strictWG.Wait()
+	if strictErr != nil {
+		return Result{Mode: engine.Refused}, fmt.Errorf("coworktree.strict: %w", strictErr)
+	}
+	if strictVal {
+		strict = true
+	}
 	eng := engine.New()
 	probeErr := probeDestination(eng, dstAbs)
 	if strict && probeErr != nil {
