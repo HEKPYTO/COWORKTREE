@@ -125,3 +125,17 @@ func (r Repo) Branches(ctx context.Context) ([]string, error) {
 func (r Repo) WorktreePrune(ctx context.Context) error {
 	return r.Run(ctx, "worktree", "prune")
 }
+func (r Repo) IsAncestor(ctx context.Context, ancestor string) (bool, error) {
+	c := r.cmd(ctx, "merge-base", "--is-ancestor", ancestor, "HEAD")
+	var stderr bytes.Buffer
+	c.Stderr = &stderr
+	err := c.Run()
+	if err == nil {
+		return true, nil
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+		return false, nil
+	}
+	return false, fmt.Errorf("git merge-base --is-ancestor: %w: %s", err, strings.TrimSpace(stderr.String()))
+}
