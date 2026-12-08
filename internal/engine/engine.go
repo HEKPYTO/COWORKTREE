@@ -138,6 +138,7 @@ func cloneQualified(e Engine, srcRoot, dstRoot string, rels []string) (Stats, er
 			record(err)
 			continue
 		}
+		pendingID := ""
 		if id, links, ok := ops.hardlinkID(src, info); ok && links > 1 {
 			if first, exists := groups[id]; exists {
 				if err := os.Link(first, dst); err == nil {
@@ -148,13 +149,16 @@ func cloneQualified(e Engine, srcRoot, dstRoot string, rels []string) (Stats, er
 					record(err)
 				}
 			} else {
-				groups[id] = dst
+				pendingID = id
 			}
 		}
 		mode, err := ops.cloneFileMode(src, dst, info.Mode())
 		if err != nil {
 			record(err)
 			continue
+		}
+		if pendingID != "" {
+			groups[pendingID] = dst
 		}
 		if mode == FullCopy {
 			fallbacks++
