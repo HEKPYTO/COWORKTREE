@@ -55,12 +55,18 @@ Write-Output (Get-Acl -LiteralPath $Path).Sddl
 PS_EOF
 cat >"$ps_dir/mkdir-long.ps1" <<'PS_EOF'
 param([string]$Path)
-New-Item -ItemType Directory -Force -Path ("\\?\" + $Path) | Out-Null
+$ErrorActionPreference = 'Stop'
+$full = '\\?\' + $Path
+New-Item -ItemType Directory -Force -Path $full | Out-Null
+if (-not (Test-Path -LiteralPath $full)) { throw "mkdir-long verification failed: $full" }
 Write-Output "ok"
 PS_EOF
 cat >"$ps_dir/write-long.ps1" <<'PS_EOF'
 param([string]$Path, [string]$Content)
-[System.IO.File]::WriteAllText("\\?\" + $Path, $Content)
+$ErrorActionPreference = 'Stop'
+$full = '\\?\' + $Path
+[System.IO.File]::WriteAllText($full, $Content)
+if (-not (Test-Path -LiteralPath $full)) { throw "write-long verification failed: $full" }
 Write-Output "ok"
 PS_EOF
 cat >"$ps_dir/mklink.ps1" <<'PS_EOF'
@@ -179,7 +185,9 @@ if init_repo "$lp_repo"; then
     write_out="$(run_ps "$ps_dir/write-long.ps1" "$(winpath "$lp_file")" deep)"
     echo "longpath write-long: $write_out"
     if [ "$write_out" != ok ]; then
-      fail_case "cannot write deep fixture file via PowerShell"
+      fail_case "cannot write deep fixture file via PowerShell (write-long exit or output wrong)"
+    elif [ ! -f "$lp_file" ]; then
+      fail_case "deep fixture file missing after write-long"
     else
       git -C "$lp_repo" add -- "$lp_file" >"$work_parent/longpath-add.out" 2>"$work_parent/longpath-add.err"
       if [ $? -ne 0 ]; then

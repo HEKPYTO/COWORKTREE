@@ -32,6 +32,8 @@ wt="$work_parent/wt-smoke"
 rm -rf "$repo" "$wt"
 mkdir -p "$repo" || fail "cannot create repo dir"
 cd "$repo" || fail "cannot enter repo dir"
+echo "repo: $repo"
+echo "worktree target: $wt"
 git init -q -b main . || fail "git init failed"
 git config user.email smoke@example.invalid
 git config user.name Smoke

@@ -61,7 +61,13 @@ function Detach-Vhd {
     $dscript = Join-Path $env:RUNNER_TEMP 'refs-detach.txt'
     $dcontent = "select vdisk file=`"$vhd`"`r`ndetach vdisk`r`n"
     Set-Content -Path $dscript -Value $dcontent -Encoding Ascii
-    & diskpart.exe /s $dscript 2>&1 | Tee-Object -FilePath $result -Append
+    $dout = & diskpart.exe /s $dscript 2>&1 | Out-String
+    Log $dout.TrimEnd()
+    if ($dout -match 'already detached') {
+      Log "detach tolerated: virtual disk already detached"
+    } elseif ($dout -match 'error') {
+      Log "detach diskpart reported an error (see output above); cleanup continues on ephemeral runner"
+    }
   } catch {
     Log ("diskpart detach failed: " + $_.Exception.Message)
   }
@@ -147,6 +153,14 @@ $bash = Join-Path $env:ProgramFiles 'Git\bin\bash.exe'
 if (-not (Test-Path $bash)) {
   Detach-Vhd
   Fail "git-bash not found at $bash"
+}
+$smokeParent = ($letter + ':\smoke-work')
+New-Item -ItemType Directory -Force -Path $smokeParent | Out-Null
+$smokeVol = Get-Volume -DriveLetter $letter -ErrorAction SilentlyContinue
+Log ("smoke work parent: " + $smokeParent + " volume fstype: " + $smokeVol.FileSystemType)
+if (-not $smokeVol -or $smokeVol.FileSystemType -ne 'ReFS') {
+  Detach-Vhd
+  Fail "smoke work volume is not ReFS"
 }
 $env:SMOKE_REQUIRE = 'reflink'
 $env:SMOKE_WORK = ($letter + ':/smoke-work')
