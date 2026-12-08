@@ -191,18 +191,25 @@ func acquireDestinationLock(dstAbs string) (func(), error) {
 		_ = f.Close()
 	}, nil
 }
+func normalizedWorktreePath(p string) string {
+	p = filepath.Clean(filepath.FromSlash(p))
+	if resolved, err := filepath.EvalSymlinks(p); err == nil {
+		p = resolved
+	}
+	return filepath.ToSlash(p)
+}
 func isRegisteredWorktree(ctx context.Context, repo gitx.Repo, dstAbs string) bool {
 	out, err := repo.Output(ctx, "worktree", "list", "--porcelain", "-z")
 	if err != nil {
 		return false
 	}
-	candidates := map[string]bool{filepath.Clean(dstAbs): true}
-	if resolved, err := filepath.EvalSymlinks(dstAbs); err == nil {
-		candidates[filepath.Clean(resolved)] = true
+	candidates := map[string]bool{
+		normalizedWorktreePath(dstAbs):                               true,
+		filepath.ToSlash(filepath.Clean(filepath.FromSlash(dstAbs))): true,
 	}
 	for _, record := range strings.Split(string(out), "\x00") {
 		for _, line := range strings.Split(record, "\n") {
-			if strings.HasPrefix(line, "worktree ") && candidates[strings.TrimPrefix(line, "worktree ")] {
+			if strings.HasPrefix(line, "worktree ") && candidates[normalizedWorktreePath(strings.TrimPrefix(line, "worktree "))] {
 				return true
 			}
 		}
