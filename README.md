@@ -183,7 +183,7 @@ loopback probe in `.github/scripts/probe-fs.sh`: when the runner lacks
 the format tool, sudo, or loop-mount permission it records `SKIP` and
 exits 0, so a green job alone is not filesystem proof. A `markdown`
 job fails when a tracked markdown file's basename is not `README.md`,
-`SKILL.md`, or `CHANGELOG.md`. Latest run: 47998751993, six jobs green.
+`SKILL.md`.
 Third-party actions are pinned to major-version tags, not full commit
 SHAs; pinning needs network verification.
 

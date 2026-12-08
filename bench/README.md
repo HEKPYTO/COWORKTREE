@@ -125,7 +125,7 @@ All metrics: lower is better. Bold marks the best value per metric. Native and c
 | ours | early | 0.997 | 0.984-1.020 | 1.7 (1.6-1.8) | 0 | yes |
 | oracle | v0.1.1 | 0.330 | 0.298-0.353 | **1.2 (1.2-1.2)** | 0 | yes |
 
-Disk claim (ours tracked plus payload vs native tracked-only): pass, 95.5% lower. Time claim vs
+Disk comparison vs native tracked-only: ours uses 95.5% less df; the work differs, so this is not an equal-work claim. Time claim vs
 native: fail, ours is slower. Equal-work claim vs the oracle: ours median
 `df` 1.7 MB vs oracle 1.2 MB (higher), ours median wall 0.997 s vs oracle
 0.330 s (slower), errors 0 on both sides, status clean on both sides.
