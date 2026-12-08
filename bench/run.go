@@ -210,16 +210,28 @@ func collectRuns(src string, cfg FixtureConfig, sides []SideResult, ours string,
 	runOnce := func(side string, tag string, n int, record bool) {
 		branch := fmt.Sprintf("bench-%s-%s%d", side, tag, n)
 		dest := filepath.Join(runsDir, fmt.Sprintf("%s-%s%d", side, tag, n))
-		before, _ := freeBytes(runsDir)
-		start := time.Now()
-		err := runTimedSide(src, dest, branch, side, ours, oracle)
-		elapsed := time.Since(start)
-		after, _ := freeBytes(runsDir)
 		idx := indexOf(side)
-		if err != nil {
+		fail := func() {
 			if record {
 				results[idx].Errors++
 			}
+		}
+		before, err := freeBytes(runsDir)
+		if err != nil {
+			fail()
+			return
+		}
+		start := time.Now()
+		err = runTimedSide(src, dest, branch, side, ours, oracle)
+		elapsed := time.Since(start)
+		if err != nil {
+			fail()
+			cleanupWorktree(src, dest, branch)
+			return
+		}
+		after, err := freeBytes(runsDir)
+		if err != nil {
+			fail()
 			cleanupWorktree(src, dest, branch)
 			return
 		}
