@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"coworktree/internal/engine"
 	"coworktree/internal/gitx"
@@ -89,17 +90,29 @@ func Blocked(repoRoot string, qualified []string) (map[string]bool, map[string]b
 }
 
 func Qualified(ctx context.Context, repo gitx.Repo, srcRoot string) ([]string, error) {
-	dirty, err := repo.StatusPorcelainZ(ctx)
-	if err != nil {
-		return nil, err
-	}
-	modes, err := repo.LsFilesModes(ctx)
-	if err != nil {
-		return nil, err
-	}
-	flags, err := repo.LsFilesFlags(ctx)
-	if err != nil {
-		return nil, err
+	var dirty map[string]string
+	var modes map[string]string
+	var flags map[string]gitx.LsFlags
+	errs := make([]error, 3)
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		dirty, errs[0] = repo.StatusPorcelainZ(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		modes, errs[1] = repo.LsFilesModes(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		flags, errs[2] = repo.LsFilesFlags(ctx)
+	}()
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			return nil, err
+		}
 	}
 	var candidates []string
 	for path, mode := range modes {
