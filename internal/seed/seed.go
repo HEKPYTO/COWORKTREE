@@ -125,9 +125,8 @@ func cleanup(ctx context.Context, srcRepo gitx.Repo, dstAbs string, createdBranc
 	}
 }
 
-func newBranches(ctx context.Context, repo gitx.Repo, before map[string]bool) []string {
-	after, err := repo.Branches(ctx)
-	if err != nil {
+func diffBranches(before map[string]bool, after []string, known bool) []string {
+	if !known {
 		return nil
 	}
 	var created []string
@@ -137,6 +136,17 @@ func newBranches(ctx context.Context, repo gitx.Repo, before map[string]bool) []
 		}
 	}
 	return created
+}
+
+func newBranches(ctx context.Context, repo gitx.Repo, before map[string]bool, known bool) []string {
+	if !known {
+		return nil
+	}
+	after, err := repo.Branches(ctx)
+	if err != nil {
+		return nil
+	}
+	return diffBranches(before, after, true)
 }
 
 func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
@@ -167,7 +177,9 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 	_ = eng.Probe(dstAbs)
 	srcRepo := gitx.New(srcRoot)
 	beforeBranches := make(map[string]bool)
+	branchesKnown := false
 	if list, err := srcRepo.Branches(ctx); err == nil {
+		branchesKnown = true
 		for _, branch := range list {
 			beforeBranches[branch] = true
 		}
@@ -182,7 +194,7 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 	}
 	if err := srcRepo.WorktreeAddNoCheckoutLocked(ctx, dstAbs, commit, req.Branch, req.BranchForce, req.Detach, req.Force); err != nil {
 		cctx, cancel := freshCtx(ctx)
-		created := newBranches(cctx, srcRepo, beforeBranches)
+		created := newBranches(cctx, srcRepo, beforeBranches, branchesKnown)
 		cancel()
 		cleanup(ctx, srcRepo, dstAbs, created, !dstExisted)
 		return Result{Mode: engine.Refused}, err
@@ -190,7 +202,7 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 	dstRepo := gitx.New(dstAbs)
 	fatal := func(err error) (Result, error) {
 		cctx, cancel := freshCtx(ctx)
-		created := newBranches(cctx, srcRepo, beforeBranches)
+		created := newBranches(cctx, srcRepo, beforeBranches, branchesKnown)
 		cancel()
 		cleanup(ctx, srcRepo, dstAbs, created, true)
 		return Result{Mode: engine.Refused}, err
