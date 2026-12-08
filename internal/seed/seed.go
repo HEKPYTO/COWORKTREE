@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"coworktree/internal/disk"
@@ -62,16 +63,27 @@ func resolveFastIndex(ctx context.Context, repo gitx.Repo, req Request, logw io.
 	return v
 }
 func conversionRewrites(ctx context.Context, repo gitx.Repo) bool {
-	ac, err := repo.ConfigString(ctx, "core.autocrlf")
-	if err != nil {
+	var ac, eol string
+	var acErr, eolErr error
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		ac, acErr = repo.ConfigString(ctx, "core.autocrlf")
+	}()
+	go func() {
+		defer wg.Done()
+		eol, eolErr = repo.ConfigString(ctx, "core.eol")
+	}()
+	wg.Wait()
+	if acErr != nil {
 		return true
 	}
 	v := strings.ToLower(strings.TrimSpace(ac))
 	if v != "" && v != "false" && v != "no" && v != "off" && v != "0" {
 		return true
 	}
-	eol, err := repo.ConfigString(ctx, "core.eol")
-	if err != nil {
+	if eolErr != nil {
 		return true
 	}
 	return strings.ToLower(strings.TrimSpace(eol)) == "crlf"
@@ -263,6 +275,14 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 			strict = true
 		}
 	}
+	var branchList []string
+	var branchErr error
+	var branchWG sync.WaitGroup
+	branchWG.Add(1)
+	go func() {
+		defer branchWG.Done()
+		branchList, branchErr = srcRepo.Branches(ctx)
+	}()
 	rels, qerr := qualifyFn(ctx, srcRepo, srcRoot)
 	if qerr != nil {
 		fmt.Fprintf(logw, "coworktree: qualify: %v\n", qerr)
@@ -281,11 +301,12 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 		fmt.Fprintf(logw, "coworktree: preflight: %s\n", warning)
 	}
 	before := freeBytes(dstAbs)
+	branchWG.Wait()
 	beforeBranches := make(map[string]bool)
 	branchesKnown := false
-	if list, err := srcRepo.Branches(ctx); err == nil {
+	if branchErr == nil {
 		branchesKnown = true
-		for _, branch := range list {
+		for _, branch := range branchList {
 			beforeBranches[branch] = true
 		}
 	}
@@ -347,17 +368,27 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 	for _, rel := range rels {
 		qualifiedSet[rel] = true
 	}
-	fastIndex := resolveFastIndex(ctx, srcRepo, req, logw)
+	var resolvedFast, convRewrites bool
+	var cfgWG sync.WaitGroup
+	cfgWG.Add(2)
+	go func() {
+		defer cfgWG.Done()
+		resolvedFast = resolveFastIndex(ctx, srcRepo, req, logw)
+	}()
+	go func() {
+		defer cfgWG.Done()
+		convRewrites = conversionRewrites(ctx, srcRepo)
+	}()
+	cfgWG.Wait()
+	fastIndex := resolvedFast
 	if runtime.GOOS == "windows" {
 		fastIndex = false
 	}
 	if cerr != nil {
 		fastIndex = false
 	}
-	if fastIndex {
-		if conversionRewrites(ctx, srcRepo) {
-			fastIndex = false
-		}
+	if fastIndex && convRewrites {
+		fastIndex = false
 	}
 	refreshed := false
 	fastUsed := false
