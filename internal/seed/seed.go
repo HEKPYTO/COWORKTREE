@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -431,6 +432,52 @@ func isRegisteredWorktree(ctx context.Context, repo gitx.Repo, dstAbs string) bo
 	}
 	return false
 }
+func caseInsensitiveRoot(root string) bool {
+	ancestor := root
+	for {
+		if info, err := os.Stat(ancestor); err == nil && info.IsDir() {
+			break
+		}
+		parent := filepath.Dir(ancestor)
+		if parent == ancestor {
+			return false
+		}
+		ancestor = parent
+	}
+	dir, err := os.MkdirTemp(ancestor, ".coworktree-case-*")
+	if err != nil {
+		return false
+	}
+	defer os.RemoveAll(dir)
+	upper := filepath.Join(dir, "Case")
+	if err := os.WriteFile(upper, nil, 0o600); err != nil {
+		return false
+	}
+	_, err = os.Lstat(filepath.Join(dir, "case"))
+	return err == nil
+}
+
+func caseCollisionPaths(ctx context.Context, repo gitx.Repo, fsRoot string) ([]string, error) {
+	if !caseInsensitiveRoot(fsRoot) {
+		return nil, nil
+	}
+	modes, _, err := repo.LsFilesModesFlags(ctx)
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[string]string, len(modes))
+	var collisions []string
+	for path := range modes {
+		key := strings.ToLower(filepath.ToSlash(path))
+		if other, exists := seen[key]; exists && other != path {
+			collisions = append(collisions, other, path)
+			continue
+		}
+		seen[key] = path
+	}
+	sort.Strings(collisions)
+	return collisions, nil
+}
 func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 	callerDir, err := filepath.Abs(repoDir)
 	if err != nil {
@@ -462,12 +509,19 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 	if logw == nil {
 		logw = os.Stderr
 	}
+	srcRepo := gitx.New(srcRoot)
+	collisions, collideErr := caseCollisionPaths(ctx, srcRepo, dstAbs)
+	if collideErr != nil {
+		return Result{Mode: engine.Refused}, collideErr
+	}
+	if len(collisions) != 0 {
+		return Result{Mode: engine.Refused}, fmt.Errorf("tracked paths collide on a case-insensitive filesystem: %s", strings.Join(collisions, ", "))
+	}
 	unlockDst, lockErr := acquireDestinationLock(dstAbs)
 	if lockErr != nil {
 		return Result{Mode: engine.Refused}, lockErr
 	}
 	defer unlockDst()
-	srcRepo := gitx.New(srcRoot)
 	reclaimAbandonedSeed(ctx, srcRepo, dstAbs)
 	strict := req.Strict
 	var strictVal bool

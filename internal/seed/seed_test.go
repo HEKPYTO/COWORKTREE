@@ -990,3 +990,109 @@ func TestResultSummaryAndDiskUsed(t *testing.T) {
 		t.Fatalf("DiskUsed() = %d want 0 when free space grows", got)
 	}
 }
+
+func caseInsensitiveAt(t *testing.T, dir string) bool {
+	t.Helper()
+	upper := filepath.Join(dir, "CaseProbe")
+	if err := os.WriteFile(upper, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(upper)
+	_, err := os.Lstat(filepath.Join(dir, "caseprobe"))
+	return err == nil
+}
+
+func requireCaseInsensitive(t *testing.T, dir string) {
+	t.Helper()
+	if !caseInsensitiveAt(t, dir) {
+		t.Skip("case-insensitive filesystem required")
+	}
+}
+
+func makeCaseCollisionRepo(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	runGit(t, dir, "init", "-q")
+	runGit(t, dir, "config", "user.email", "test@example.invalid")
+	runGit(t, dir, "config", "user.name", "Test")
+	runGit(t, dir, "config", "core.autocrlf", "false")
+	writeFile(t, filepath.Join(dir, "Case.txt"), "upper\n")
+	runGit(t, dir, "add", "Case.txt")
+	runGit(t, dir, "commit", "-q", "-m", "upper")
+	c := exec.Command("git", "hash-object", "-w", "--stdin")
+	c.Dir = dir
+	c.Stdin = strings.NewReader("lower\n")
+	out, err := c.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git hash-object: %v\n%s", err, out)
+	}
+	blob := strings.TrimSpace(string(out))
+	runGit(t, dir, "update-index", "--add", "--cacheinfo", "100644,"+blob+",case.txt")
+	return dir
+}
+
+func TestAddRefusesCaseCollisionOnCaseInsensitiveFS(t *testing.T) {
+	repo := makeCaseCollisionRepo(t)
+	requireCaseInsensitive(t, repo)
+	dst := filepath.Join(t.TempDir(), "wt")
+	before := runGit(t, repo, "branch", "--list", "collision")
+	res, err := Add(context.Background(), repo, Request{Path: dst, Branch: "collision"})
+	if err == nil {
+		t.Fatalf("Add succeeded on case-colliding index: %+v", res)
+	}
+	if res.Mode != engine.Refused {
+		t.Fatalf("mode = %v want refused", res.Mode)
+	}
+	if !strings.Contains(res.Summary(), "refused") {
+		t.Fatalf("summary = %q want refused", res.Summary())
+	}
+	if _, statErr := os.Lstat(dst); !os.IsNotExist(statErr) {
+		t.Fatalf("destination exists after refusal: %v", statErr)
+	}
+	if after := runGit(t, repo, "branch", "--list", "collision"); after != before {
+		t.Fatalf("branch created after refusal: %q", after)
+	}
+	tracked := runGit(t, repo, "ls-files")
+	if !strings.Contains(tracked, "Case.txt") || !strings.Contains(tracked, "case.txt") {
+		t.Fatalf("tracked paths changed after refusal: %q", tracked)
+	}
+	data, readErr := os.ReadFile(filepath.Join(repo, "Case.txt"))
+	if readErr != nil || string(data) != "upper\n" {
+		t.Fatalf("source content changed after refusal: %q %v", data, readErr)
+	}
+}
+
+func TestAddAllowsCaseCollisionOnCaseSensitiveFS(t *testing.T) {
+	if caseInsensitiveAt(t, t.TempDir()) {
+		t.Skip("case-sensitive filesystem required")
+	}
+	repo := t.TempDir()
+	runGit(t, repo, "init", "-q")
+	runGit(t, repo, "config", "user.email", "test@example.invalid")
+	runGit(t, repo, "config", "user.name", "Test")
+	runGit(t, repo, "config", "core.autocrlf", "false")
+	writeFile(t, filepath.Join(repo, "Case.txt"), "upper\n")
+	writeFile(t, filepath.Join(repo, "case.txt"), "lower\n")
+	runGit(t, repo, "add", "-A")
+	runGit(t, repo, "commit", "-q", "-m", "init")
+	dst := filepath.Join(t.TempDir(), "wt")
+	res, err := Add(context.Background(), repo, Request{Path: dst, Branch: "casesensitive"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Mode != engine.Reflinked && res.Mode != engine.FullCopy {
+		t.Fatalf("mode = %v want successful copy", res.Mode)
+	}
+	for _, name := range []string{"Case.txt", "case.txt"} {
+		data, readErr := os.ReadFile(filepath.Join(dst, name))
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		if name == "Case.txt" && string(data) != "upper\n" {
+			t.Fatalf("Case.txt = %q", data)
+		}
+		if name == "case.txt" && string(data) != "lower\n" {
+			t.Fatalf("case.txt = %q", data)
+		}
+	}
+}
