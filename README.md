@@ -93,14 +93,14 @@ git worktree.
 
 ```sh
 git coworktree completion bash > git-coworktree.bash
-git coworktree completion zsh > _git_coworktree
+git coworktree completion zsh > _git-coworktree
 git coworktree completion fish > git-coworktree.fish
 ```
 
 Bash: install `git-coworktree.bash` as `git-coworktree` in your
-bash-completion completions directory. Zsh: install `_git_coworktree`
-(underscore) in a directory on `fpath`, so git dispatch finds
-`_git_coworktree`. Fish: install `git-coworktree.fish` in
+bash-completion completions directory. Zsh: install `_git-coworktree`
+(hyphen) in a directory on `fpath`, so git dispatch finds
+`_git-coworktree`. Fish: install `git-coworktree.fish` in
 `~/.config/fish/completions/` for direct `git-coworktree` completion.
 Fish loads that file only for the `git-coworktree` command, so the
 `git coworktree` dispatch rules in the same file also need startup

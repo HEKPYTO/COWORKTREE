@@ -65,3 +65,34 @@ func TestCompletionDoesNotPassthrough(t *testing.T) {
 		t.Fatal("plain list must still pass through")
 	}
 }
+
+func TestZshCompletionUsesDispatchName(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := Run(context.Background(), []string{"completion", "zsh"}, strings.NewReader(""), &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("completion zsh exit=%d stderr=%q", code, stderr.String())
+	}
+	for _, want := range []string{"_git-coworktree() {", "_git-coworktree \"$@\""} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Fatalf("zsh completion missing %q: %q", want, stdout.String())
+		}
+	}
+	if strings.Contains(stdout.String(), "_git_coworktree") {
+		t.Fatalf("zsh completion must use dispatch name _git-coworktree: %q", stdout.String())
+	}
+}
+
+func TestFishGitRulesGatedByCoworktreeTokens(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := Run(context.Background(), []string{"completion", "fish"}, strings.NewReader(""), &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("completion fish exit=%d stderr=%q", code, stderr.String())
+	}
+	for _, line := range strings.Split(stdout.String(), "\n") {
+		if strings.HasPrefix(line, "complete -c git ") || strings.HasPrefix(line, "complete -c git\t") {
+			if !strings.Contains(line, "__git_coworktree_tokens; and") {
+				t.Fatalf("fish git rule not gated by coworktree tokens: %q", line)
+			}
+		}
+	}
+}
