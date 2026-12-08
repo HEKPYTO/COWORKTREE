@@ -18,7 +18,7 @@ func TestCloneFilePreservesXattr(t *testing.T) {
 		t.Skipf("setxattr unsupported: %v", err)
 	}
 	dst := filepath.Join(dir, "dst.txt")
-	if err := New().CloneFile(src, dst, 0o644); err != nil {
+	if _, err := CloneFileMode(New(), src, dst, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	buf := make([]byte, 16)

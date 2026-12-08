@@ -164,8 +164,6 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	})
 }
 
-// Dispatch is the cmd entry point: it probes git at most once, unlike
-// calling NeedsPassthrough and then Run separately.
 func Dispatch(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, env []string) int {
 	return dispatch(ctx, args, stdin, stdout, stderr, func() int {
 		return Passthrough(ctx, args, stdin, stdout, stderr, env)

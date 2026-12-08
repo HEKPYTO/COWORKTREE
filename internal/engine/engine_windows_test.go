@@ -31,7 +31,7 @@ func TestWindowsCloneFileContent(t *testing.T) {
 		t.Fatal(err)
 	}
 	dst := filepath.Join(dir, "dst.bin")
-	if err := New().CloneFile(src, dst, 0o644); err != nil {
+	if _, err := CloneFileMode(New(), src, dst, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	got, err := os.ReadFile(dst)
@@ -113,7 +113,7 @@ func TestWindowsCloneFileLongPathAndFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	dst := filepath.Join(longDir, "dst.bin")
-	if err := New().CloneFile(src, dst, 0o644); err != nil {
+	if _, err := CloneFileMode(New(), src, dst, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	got, err := os.ReadFile(dst)

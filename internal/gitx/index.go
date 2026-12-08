@@ -164,13 +164,6 @@ func parseIndex(data []byte) ([]indexEntry, int, error) {
 	return entries, bodyEnd, nil
 }
 
-func patchIndexData(data []byte, root string, qualified map[string]bool) ([]byte, error) {
-	entries, bodyEnd, err := parseIndex(data)
-	if err != nil {
-		return nil, err
-	}
-	return patchParsedIndex(data, entries, bodyEnd, root, qualified)
-}
 
 func patchParsedIndex(data []byte, entries []indexEntry, bodyEnd int, root string, qualified map[string]bool) ([]byte, error) {
 	out := make([]byte, len(data))
@@ -242,40 +235,7 @@ func patchEntryStat(out []byte, off int, root, name string) (bool, error) {
 	return true, nil
 }
 
-func (r Repo) PatchIndexStat(ctx context.Context, worktreeRoot string, qualified map[string]bool) error {
-	format, err := r.ObjectFormat(ctx)
-	if err != nil {
-		return err
-	}
-	if format != "sha1" {
-		return fmt.Errorf("%w: object format %s", errIndexUnsupported, format)
-	}
-	path, err := r.IndexPath(ctx)
-	if err != nil {
-		return err
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		return err
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-	out, err := patchIndexData(data, worktreeRoot, qualified)
-	if err != nil {
-		return err
-	}
-	perm := info.Mode().Perm()
-	if perm == 0 {
-		perm = 0o644
-	}
-	return writeIndexAtomic(path, perm, out)
-}
 
-// PatchAndVerifyIndex patches index stat data and verifies content hashes
-// for qualified entries, probing object format and index path once and
-// parsing the index once. It returns mismatched entry paths.
 func (r Repo) PatchAndVerifyIndex(ctx context.Context, worktreeRoot string, qualified map[string]bool) ([]string, error) {
 	var format, path string
 	var formatErr, pathErr error
@@ -389,28 +349,6 @@ func blobMatches(path string, oid [20]byte) (bool, error) {
 	return bytes.Equal(h.Sum(nil), oid[:]), nil
 }
 
-func (r Repo) VerifyIndexHashes(ctx context.Context, worktreeRoot string, qualified map[string]bool) ([]string, error) {
-	format, err := r.ObjectFormat(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if format != "sha1" {
-		return nil, fmt.Errorf("%w: object format %s", errIndexUnsupported, format)
-	}
-	path, err := r.IndexPath(ctx)
-	if err != nil {
-		return nil, err
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	entries, _, err := parseIndex(data)
-	if err != nil {
-		return nil, err
-	}
-	return verifyParsed(ctx, worktreeRoot, entries, qualified)
-}
 
 func verifyParsed(ctx context.Context, worktreeRoot string, entries []indexEntry, qualified map[string]bool) ([]string, error) {
 	type hashTarget struct {

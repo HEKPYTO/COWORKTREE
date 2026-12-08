@@ -283,8 +283,6 @@ const (
 	destOther
 )
 
-// entryRootFor classifies destRoot components of rel. Results per prefix
-// are cached: dest is not modified during the grouping loop in Place.
 func entryRootFor(destRoot string, rel string, cache map[string]destKind) (string, bool, bool) {
 	parts := strings.Split(rel, "/")
 	cur := destRoot
@@ -653,17 +651,7 @@ func verifyStagedTree(stagedTop, top string, rels []string) bool {
 		}
 		typ := d.Type()
 		if typ&fs.ModeSymlink == 0 && !typ.IsRegular() {
-			if typ&fs.ModeType == fs.ModeType {
-				info, ierr := d.Info()
-				if ierr != nil {
-					return errDirCloneDisqualified
-				}
-				if !info.Mode().IsRegular() && info.Mode()&fs.ModeSymlink == 0 {
-					return errDirCloneDisqualified
-				}
-			} else {
-				return errDirCloneDisqualified
-			}
+			return errDirCloneDisqualified
 		}
 		if !expectedFiles[full] {
 			return errDirCloneDisqualified

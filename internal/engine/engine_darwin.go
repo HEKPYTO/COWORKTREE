@@ -30,10 +30,6 @@ func (darwinEngine) Probe(dst string) error {
 	return unix.Clonefile(src, filepath.Join(dir, "dst"), unix.CLONE_NOFOLLOW)
 }
 
-func (e darwinEngine) CloneFile(src, dst string, perm fs.FileMode) error {
-	_, err := e.cloneFileMode(src, dst, perm)
-	return err
-}
 
 func (e darwinEngine) CloneDirQualified(srcRoot, dstRoot string, rels []string) (Stats, error) {
 	return cloneQualified(e, srcRoot, dstRoot, rels)

@@ -30,8 +30,6 @@ var (
 	sotaGetProcessMem = sotaPsapi.NewProc("GetProcessMemoryInfo")
 	processQueryInfo  = uintptr(0x1000)
 	processVMRead     = uintptr(0x0010)
-	sotaEmptyHandle   = uintptr(0)
-	_                 = sotaEmptyHandle
 )
 
 type processMemoryCounters struct {

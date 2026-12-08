@@ -425,9 +425,6 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 	for _, rel := range mismatched {
 		_ = os.Remove(filepath.Join(dstAbs, filepath.FromSlash(rel)))
 	}
-	// The hard reset enforces index modes and materializes unqualified
-	// entries; the fast index above only patches stat data and verifies
-	// content hashes for qualified entries.
 	if err := resetHardFn(ctx, dstRepo); err != nil {
 		return fatal(fmt.Errorf("reset: %w", err))
 	}
