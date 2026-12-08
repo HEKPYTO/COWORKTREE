@@ -1,0 +1,97 @@
+package main
+
+import (
+	"os/exec"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+	"unsafe"
+)
+
+type measuredRun struct {
+	Seconds      time.Duration
+	PeakRSSBytes int64
+	PeakRSSRaw   int64
+	PeakRSSUnit  string
+	Err          error
+}
+
+func rssUnit() string { return "bytes" }
+
+func rssMethodText() string {
+	return "one measured add per side; sampled peak working set via psapi GetProcessMemoryInfo polled every 1ms while child runs (windows has no rusage); bytes; may miss sub-ms peaks, same method both sides"
+}
+
+var (
+	compareKernel32      = syscall.NewLazyDLL("kernel32.dll")
+	compareOpenProcess   = compareKernel32.NewProc("OpenProcess")
+	comparePsapi         = syscall.NewLazyDLL("psapi.dll")
+	compareGetProcessMem = comparePsapi.NewProc("GetProcessMemoryInfo")
+	processQueryInfo  = uintptr(0x1000)
+	processVMRead     = uintptr(0x0010)
+	compareEmptyHandle   = uintptr(0)
+	_                 = compareEmptyHandle
+)
+
+type processMemoryCounters struct {
+	CB                      uint32
+	PageFaultCount          uint32
+	PeakWorkingSetSize      uintptr
+	WorkingSetSize          uintptr
+	QuotaPeakPagedPoolUsage uintptr
+	QuotaPagedPoolUsage     uintptr
+	QuotaPeakNonPagedPool   uintptr
+	QuotaNonPagedPool       uintptr
+	PagefileUsage           uintptr
+	PeakPagefileUsage       uintptr
+}
+
+func peakWorkingSetBytes(pid int) int64 {
+	h, _, _ := compareOpenProcess.Call(processQueryInfo|processVMRead, 0, uintptr(pid))
+	if h == 0 {
+		return 0
+	}
+	defer syscall.CloseHandle(syscall.Handle(h))
+	var pmc processMemoryCounters
+	pmc.CB = uint32(unsafe.Sizeof(pmc))
+	r, _, _ := compareGetProcessMem.Call(h, uintptr(unsafe.Pointer(&pmc)))
+	if r == 0 {
+		return 0
+	}
+	return int64(pmc.PeakWorkingSetSize)
+}
+
+func runMeasured(dir, name string, args ...string) measuredRun {
+	cmd := exec.Command(name, args...)
+	cmd.Dir = dir
+	m := measuredRun{PeakRSSUnit: rssUnit()}
+	start := time.Now()
+	if err := cmd.Start(); err != nil {
+		m.Seconds = time.Since(start)
+		m.Err = err
+		return m
+	}
+	var mu sync.Mutex
+	var waitErr error
+	var finished uint32
+	go func() {
+		e := cmd.Wait()
+		mu.Lock()
+		waitErr = e
+		mu.Unlock()
+		atomic.StoreUint32(&finished, 1)
+	}()
+	for atomic.LoadUint32(&finished) == 0 {
+		if ws := peakWorkingSetBytes(cmd.Process.Pid); ws > m.PeakRSSBytes {
+			m.PeakRSSBytes = ws
+		}
+		time.Sleep(time.Millisecond)
+	}
+	mu.Lock()
+	m.Err = waitErr
+	mu.Unlock()
+	m.PeakRSSRaw = m.PeakRSSBytes
+	m.Seconds = time.Since(start)
+	return m
+}

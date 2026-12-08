@@ -169,6 +169,10 @@ func patchIndexData(data []byte, root string, qualified map[string]bool) ([]byte
 	if err != nil {
 		return nil, err
 	}
+	return patchParsedIndex(data, entries, bodyEnd, root, qualified)
+}
+
+func patchParsedIndex(data []byte, entries []indexEntry, bodyEnd int, root string, qualified map[string]bool) ([]byte, error) {
 	out := make([]byte, len(data))
 	copy(out, data)
 	patched := 0
@@ -269,6 +273,58 @@ func (r Repo) PatchIndexStat(ctx context.Context, worktreeRoot string, qualified
 	return writeIndexAtomic(path, perm, out)
 }
 
+// PatchAndVerifyIndex patches index stat data and verifies content hashes
+// for qualified entries, probing object format and index path once and
+// parsing the index once. It returns mismatched entry paths.
+func (r Repo) PatchAndVerifyIndex(ctx context.Context, worktreeRoot string, qualified map[string]bool) ([]string, error) {
+	var format, path string
+	var formatErr, pathErr error
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		format, formatErr = r.ObjectFormat(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		path, pathErr = r.IndexPath(ctx)
+	}()
+	wg.Wait()
+	if formatErr != nil {
+		return nil, formatErr
+	}
+	if format != "sha1" {
+		return nil, fmt.Errorf("%w: object format %s", errIndexUnsupported, format)
+	}
+	if pathErr != nil {
+		return nil, pathErr
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	entries, bodyEnd, err := parseIndex(data)
+	if err != nil {
+		return nil, err
+	}
+	out, err := patchParsedIndex(data, entries, bodyEnd, worktreeRoot, qualified)
+	if err != nil {
+		return nil, err
+	}
+	perm := info.Mode().Perm()
+	if perm == 0 {
+		perm = 0o644
+	}
+	if err := writeIndexAtomic(path, perm, out); err != nil {
+		return nil, err
+	}
+	return verifyParsed(ctx, worktreeRoot, entries, qualified)
+}
+
 func writeIndexAtomic(path string, perm os.FileMode, data []byte) error {
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, ".coworktree-index-*")
@@ -353,6 +409,10 @@ func (r Repo) VerifyIndexHashes(ctx context.Context, worktreeRoot string, qualif
 	if err != nil {
 		return nil, err
 	}
+	return verifyParsed(ctx, worktreeRoot, entries, qualified)
+}
+
+func verifyParsed(ctx context.Context, worktreeRoot string, entries []indexEntry, qualified map[string]bool) ([]string, error) {
 	type hashTarget struct {
 		path string
 		oid  [20]byte
