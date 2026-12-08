@@ -66,7 +66,7 @@ PS_EOF
 cat >"$ps_dir/mklink.ps1" <<'PS_EOF'
 param([string]$Path, [string]$Target)
 $ErrorActionPreference = 'Stop'
-New-Item -ItemType SymbolicLink -Path $Path -Target $Target | Out-Null
+[System.IO.File]::CreateSymbolicLink($Path, $Target) | Out-Null
 $i = Get-Item -LiteralPath $Path
 Write-Output ("link:" + $i.LinkType + ":" + $i.Target)
 PS_EOF
@@ -181,12 +181,17 @@ if init_repo "$lp_repo"; then
     if [ "$write_out" != ok ]; then
       fail_case "cannot write deep fixture file via PowerShell"
     else
-      git -C "$lp_repo" add . >/dev/null 2>&1
+      git -C "$lp_repo" add -- "$lp_file" >"$work_parent/longpath-add.out" 2>"$work_parent/longpath-add.err"
       if [ $? -ne 0 ]; then
+        cat "$work_parent/longpath-add.err"
         fail_case "fixture git add failed"
       fi
-      git -C "$lp_repo" commit -q -m init
+      echo "longpath status after add:"
+      git -C "$lp_repo" status --porcelain
+      git -C "$lp_repo" commit -q -m init >"$work_parent/longpath-commit.out" 2>"$work_parent/longpath-commit.err"
       if [ $? -ne 0 ]; then
+        cat "$work_parent/longpath-commit.out"
+        cat "$work_parent/longpath-commit.err"
         fail_case "fixture commit failed"
       fi
       if [ "$case_failed" = 0 ]; then

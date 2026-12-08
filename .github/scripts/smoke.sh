@@ -43,9 +43,24 @@ min_bytes="${SMOKE_MIN_FILE_BYTES:-0}"
 case "$min_bytes" in
   ''|*[!0-9]*) min_bytes=0 ;;
 esac
+pad_to_aligned() {
+  f="$1"
+  target=$(( ((min_bytes + 4095) / 4096) * 4096 ))
+  cur=$(wc -c <"$f")
+  zeros=$((target - cur))
+  if [ "$zeros" -gt 0 ]; then
+    dd if=/dev/zero bs=4096 count=$((zeros / 4096)) >>"$f" 2>/dev/null || fail "cannot pad fixture file $f"
+    rem=$((zeros % 4096))
+    if [ "$rem" -gt 0 ]; then
+      dd if=/dev/zero bs=1 count="$rem" >>"$f" 2>/dev/null || fail "cannot pad fixture file $f"
+    fi
+  fi
+  size_now=$(wc -c <"$f")
+  echo "fixture $f size=$size_now target=$target"
+}
 if [ "$min_bytes" -gt 0 ]; then
-  dd if=/dev/zero bs=1024 count=$(( (min_bytes + 1023) / 1024 )) >>a.txt 2>/dev/null || fail "cannot pad fixture file"
-  dd if=/dev/zero bs=1024 count=$(( (min_bytes + 1023) / 1024 )) >>sub/b.txt 2>/dev/null || fail "cannot pad fixture file"
+  pad_to_aligned a.txt
+  pad_to_aligned sub/b.txt
 fi
 git add . || fail "git add failed"
 git commit -q -m init || fail "git commit failed"
