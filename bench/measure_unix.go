@@ -10,7 +10,7 @@ import (
 )
 
 func freeBytes(dir string) (int64, error) {
-	out, err := exec.Command("df", "-k", dir).Output()
+	out, err := exec.Command("df", "-k", "-P", dir).Output()
 	if err != nil {
 		return 0, err
 	}
