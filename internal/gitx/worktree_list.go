@@ -62,7 +62,7 @@ func (r Repo) PlainWorktreeList() (string, bool) {
 		if !ok {
 			return "", false
 		}
-		entries = append(entries, plainEntry{path: canonicalPath(dest), suffix: suffix})
+		entries = append(entries, plainEntry{path: filepath.ToSlash(filepath.Clean(dest)), suffix: suffix})
 	}
 	for _, e := range entries {
 		if plainPathNeedsQuoting(e.path) {
