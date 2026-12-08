@@ -84,7 +84,7 @@ func TestBlockedSkipsGitDir(t *testing.T) {
 	}
 }
 
-func TestPreflightReadonlyDirWarns(t *testing.T) {
+func TestBlockedReadonlyDirWarns(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("owner write bit requires unix")
 	}
@@ -100,7 +100,7 @@ func TestPreflightReadonlyDirWarns(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(sub, 0o755) })
-	warnings, err := Preflight(context.Background(), root, []string{"sub/f.txt"}, false)
+	_, dirs, warnings, err := Blocked(root, []string{"sub/f.txt"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,12 +113,12 @@ func TestPreflightReadonlyDirWarns(t *testing.T) {
 	if !found {
 		t.Fatalf("warnings = %v", warnings)
 	}
-	if _, err := Preflight(context.Background(), root, []string{"sub/f.txt"}, true); err == nil {
-		t.Fatal("strict preflight must refuse readonly dir")
+	if !dirs["sub"] {
+		t.Fatal("readonly ancestor dir must be blocked")
 	}
 }
 
-func TestPreflightImmutableDarwin(t *testing.T) {
+func TestBlockedImmutableDarwin(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("immutable flags are darwin only")
 	}
@@ -131,7 +131,7 @@ func TestPreflightImmutableDarwin(t *testing.T) {
 		t.Skipf("chflags uchg unsupported: %v %s", err, out)
 	}
 	t.Cleanup(func() { _ = exec.Command("chflags", "nouchg", target).Run() })
-	warnings, err := Preflight(context.Background(), root, []string{"locked.txt"}, false)
+	files, _, warnings, err := Blocked(root, []string{"locked.txt"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,8 +144,8 @@ func TestPreflightImmutableDarwin(t *testing.T) {
 	if !found {
 		t.Fatalf("warnings = %v want immutable", warnings)
 	}
-	if _, err := Preflight(context.Background(), root, []string{"locked.txt"}, true); err == nil {
-		t.Fatal("strict preflight must refuse immutable file")
+	if !files["locked.txt"] {
+		t.Fatal("immutable qualified file must be blocked")
 	}
 }
 
@@ -181,5 +181,20 @@ func TestBlockedIgnoresUnqualifiedImmutable(t *testing.T) {
 	}
 	if !files["cache.bin.log"] || len(warnings) == 0 {
 		t.Fatalf("qualified immutable must block: files=%v warnings=%v", files, warnings)
+	}
+}
+
+func TestInspectDestFilesystemForMissingPath(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" && runtime.GOOS != "windows" {
+		t.Skip("fsName unsupported on this platform")
+	}
+	repo := makeRepo(t)
+	dest := filepath.Join(t.TempDir(), "nope", "deeper", "wt")
+	rep, err := Inspect(context.Background(), Request{RepoRoot: repo, Dest: dest})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.DestFS == "" || rep.DestFS == "unknown" {
+		t.Fatalf("dest fs for missing path = %q", rep.DestFS)
 	}
 }

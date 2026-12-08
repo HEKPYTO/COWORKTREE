@@ -99,12 +99,12 @@ func Inspect(ctx context.Context, req Request) (Report, error) {
 	}
 	rep.GitVersion = fmt.Sprintf("%d.%d.%d", v.Major, v.Minor, v.Patch)
 	rep.GitOK = gitx.SupportsSeed(v)
-	rep.SourceFS = fsName(req.RepoRoot)
+	rep.SourceFS = fsName(existingAncestor(req.RepoRoot))
 	dest := req.Dest
 	if dest == "" {
 		dest = req.RepoRoot
 	}
-	rep.DestFS = fsName(dest)
+	rep.DestFS = fsName(existingAncestor(dest))
 	eng := engine.New()
 	rep.SourceCoW = eng.Probe(req.RepoRoot) == nil
 	rep.DestCoW = eng.Probe(dest) == nil
@@ -113,16 +113,18 @@ func Inspect(ctx context.Context, req Request) (Report, error) {
 	return rep, nil
 }
 
-func Preflight(ctx context.Context, repoRoot string, qualified []string, strict bool) ([]string, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
+func existingAncestor(p string) string {
+	if p == "" {
+		return "."
 	}
-	_, _, warnings, err := Blocked(repoRoot, qualified)
-	if err != nil {
-		return warnings, err
+	for {
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+		parent := filepath.Dir(p)
+		if parent == p {
+			return p
+		}
+		p = parent
 	}
-	if strict && len(warnings) != 0 {
-		return warnings, fmt.Errorf("preflight: %s", strings.Join(warnings, "; "))
-	}
-	return warnings, nil
 }

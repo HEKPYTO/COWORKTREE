@@ -84,13 +84,6 @@ func underAnyRoot(rel string, roots []string) bool {
 	return false
 }
 
-func firstComponent(rel string) string {
-	if i := strings.Index(rel, "/"); i >= 0 {
-		return rel[:i]
-	}
-	return rel
-}
-
 func cloneOne(eng engine.Engine, src string, dst string, info fs.FileInfo, groups map[string]string, groupModes map[string]engine.Mode) (engine.Mode, error) {
 	pending := ""
 	if id, links, ok := engine.HardlinkID(eng, src, info); ok && links > 1 {
