@@ -24,7 +24,7 @@ func (r Repo) PlainWorktreeList() (string, bool) {
 		return "", false
 	}
 	commonDir := commonDirOf(gitDir)
-	if filepath.Base(commonDir) != ".git" || hasCoreWorktree(commonDir) {
+	if filepath.Base(commonDir) != ".git" || plainListConfigFallback(commonDir) {
 		return "", false
 	}
 	mainRoot := filepath.Dir(commonDir)
@@ -139,29 +139,4 @@ func plainHeadSuffix(headGitDir string, refDirs []string) (string, bool) {
 	}
 	branch := ref[len("refs/heads/"):]
 	return oid[:7] + " [" + branch + "]", true
-}
-
-func hasCoreWorktree(commonDir string) bool {
-	if _, err := os.Lstat(filepath.Join(commonDir, "config.worktree")); err == nil {
-		return true
-	}
-	data, err := os.ReadFile(filepath.Join(commonDir, "config"))
-	if err != nil {
-		return false
-	}
-	inCore := false
-	for _, line := range strings.Split(string(data), "\n") {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "[") {
-			inCore = trimmed == "[core]"
-			continue
-		}
-		if inCore && strings.HasPrefix(trimmed, "worktree") {
-			rest := strings.TrimSpace(trimmed[len("worktree"):])
-			if strings.HasPrefix(rest, "=") {
-				return true
-			}
-		}
-	}
-	return false
 }
