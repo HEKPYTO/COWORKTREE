@@ -56,17 +56,21 @@ PS_EOF
 cat >"$ps_dir/mkdir-long.ps1" <<'PS_EOF'
 param([string]$Path)
 $ErrorActionPreference = 'Stop'
-$full = '\\?\' + $Path
+$p = $Path
+while ($p.StartsWith('\\?\')) { $p = $p.Substring(4) }
+$full = '\\?\' + $p
 New-Item -ItemType Directory -Force -Path $full | Out-Null
-if (-not (Test-Path -LiteralPath $full)) { throw "mkdir-long verification failed: $full" }
+if (-not [System.IO.Directory]::Exists($full)) { throw "mkdir-long verification failed: $full" }
 Write-Output "ok"
 PS_EOF
 cat >"$ps_dir/write-long.ps1" <<'PS_EOF'
 param([string]$Path, [string]$Content)
 $ErrorActionPreference = 'Stop'
-$full = '\\?\' + $Path
+$p = $Path
+while ($p.StartsWith('\\?\')) { $p = $p.Substring(4) }
+$full = '\\?\' + $p
 [System.IO.File]::WriteAllText($full, $Content)
-if (-not (Test-Path -LiteralPath $full)) { throw "write-long verification failed: $full" }
+if (-not [System.IO.File]::Exists($full)) { throw "write-long verification failed: $full" }
 Write-Output "ok"
 PS_EOF
 cat >"$ps_dir/mklink.ps1" <<'PS_EOF'
