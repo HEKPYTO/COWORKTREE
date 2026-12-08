@@ -95,7 +95,8 @@ directory levels below `src`. `-adds=N` starts N adds through one shared
 gate per timed round and records batch wall, batch `df` delta, and summed
 child peak RSS. `-size-matrix` cycles tracked and payload file sizes over
 0, 1, 4096, 131072, and 1048576 bytes; `-sparse-bytes` still sets the
-sparse file. Default flags keep the flat fixture and one add per round.
+sparse file. `-tracked-bytes` and `-payload-bytes` accept 0. Default
+flags keep the flat fixture and one add per round.
 
 `-compare` exits 1 when a median ratio or correctness check loses. Add
 `-json=-` to write the full machine-readable report to stdout. The JSON
@@ -104,7 +105,7 @@ holds per-side medians, paired medians, CI95, W/T/L counts, and failures.
 Run the CI-safe smoke from the repo root:
 
 ```sh
-go test ./bench -run 'TestScaleSmoke|TestFileSizeSmoke' -v
+go test ./bench -run 'TestScaleSmoke|TestFileSizeSmoke|TestSizeMatrixCLI' -v
 ```
 
 Set `COWORKTREE_ORACLE` to a binary path to add wall, `df`, and RSS loss
@@ -114,6 +115,10 @@ and a 1 MiB sparse file. The large mixed case uses 1 MiB files and a
 50 MiB sparse file and appears only in the reproduce commands below.
 Measured rows in the results file are provisional on a loaded host; the
 full matrix awaits a quiet rerun.
+
+`TestSizeMatrixCLI` runs the CLI with `-size-matrix` and writes JSON.
+`TestGenerateFixtureSizeMatrix` checks that tracked and payload files
+really use 0, 1, 4096, 131072, and 1048576 bytes.
 
 Reproduce the local scenarios with these commands. Replace each
 `/path/to/...` placeholder:

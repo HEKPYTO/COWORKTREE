@@ -162,13 +162,56 @@ func TestGenerateFixtureSizeMatrix(t *testing.T) {
 	}
 	want := []int64{0, 1, 4096, 128 * 1024, 1024 * 1024}
 	for i, size := range want {
+		tracked := filepath.Join(root, "src", fmt.Sprintf("tracked_%04d.bin", i))
+		info, err := os.Stat(tracked)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Size() != size {
+			t.Fatalf("%s size = %d, want %d", tracked, info.Size(), size)
+		}
 		name := fmt.Sprintf("f%05d.dat", i)
-		info, err := os.Stat(filepath.Join(root, "node_modules", "pkg", name))
+		info, err = os.Stat(filepath.Join(root, "node_modules", "pkg", name))
 		if err != nil {
 			t.Fatal(err)
 		}
 		if info.Size() != size {
 			t.Fatalf("%s size = %d, want %d", name, info.Size(), size)
 		}
+	}
+}
+
+func TestGenerateFixtureZeroByteFiles(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	root := t.TempDir()
+	cfg := FixtureConfig{
+		Tracked:      3,
+		Payload:      3,
+		TrackedBytes: 0,
+		PayloadBytes: 0,
+		SparseBytes:  0,
+	}
+	if err := GenerateFixture(root, cfg); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 3 {
+		tracked := filepath.Join(root, "src", fmt.Sprintf("tracked_%04d.bin", i))
+		payload := filepath.Join(root, "node_modules", "pkg", fmt.Sprintf("f%05d.dat", i))
+		for _, path := range []string{tracked, payload} {
+			info, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if info.Size() != 0 {
+				t.Fatalf("%s size = %d, want 0", path, info.Size())
+			}
+		}
+	}
+	cmd := exec.Command("git", "-C", root, "status", "--porcelain")
+	out, err := cmd.CombinedOutput()
+	if err != nil || len(out) != 0 {
+		t.Fatalf("status = %q err %v", out, err)
 	}
 }
