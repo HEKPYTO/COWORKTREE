@@ -114,7 +114,7 @@ rest on one sample per side, so one session cannot prove a win there.
 ## Final results (2026-12-08, darwin/arm64, v0.1.0)
 
 This section is the final v0.1.0 results record.
-Release binary `0.1.0` at commit `06d8de2`, darwin/arm64, size 3272034
+Release binary `0.1.0` at commit `75517ec`, darwin/arm64, size 3272034
 bytes, sha256
 `00760dfe20faf8630b677e4afa29b66a12bc76e1fb0f028b33988a666a055b18`,
 against oracle v0.1.1 sha256
@@ -130,7 +130,7 @@ instead of waiting for a quiesced machine. These are loaded-host
 figures, not a quiesced result. No five-metric domination is claimed.
 
 Ours path: `/tmp/bench-bin/git-coworktree_0.1.0_darwin_arm64/git-coworktree`,
-built by `./scripts/build-release.sh 0.1.0 06d8de2`. Oracle path:
+built by `./scripts/build-release.sh 0.1.0 75517ec`. Oracle path:
 `/tmp/coworktree-oracle/git-coworktree`. Native git at
 `/opt/homebrew/bin/git`; copy `cp -c -R` at `/bin/cp`.
 
@@ -199,6 +199,6 @@ go run ./bench -compare -runs=10 -warmup=2 -ours=/tmp/bench-bin/git-coworktree_0
 go run ./bench -runs=10 -warmup=2 -ours=/tmp/bench-bin/git-coworktree_0.1.0_darwin_arm64/git-coworktree -oracle=/tmp/coworktree-oracle/git-coworktree -out=/tmp/full-harness.md
 ```
 
-Release CI: main run `48025421994` on commit `06d8de2` passes all eight
+Release CI: main run `48056748922` on commit `6571f33` passes all eight
 required checks (`macos`, `linux`, `windows`, `windows-ntfs`,
 `windows-refs`, `markdown`, `linux-btrfs`, `linux-xfs`).
