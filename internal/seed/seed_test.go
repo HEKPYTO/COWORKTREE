@@ -238,3 +238,21 @@ func TestAddCanceledContextRefuses(t *testing.T) {
 		t.Fatalf("branch left behind: %q", out)
 	}
 }
+
+func TestDiffBranchesUnknownBeforeSetDeletesNothing(t *testing.T) {
+	before := make(map[string]bool)
+	after := []string{"main", "keepme", "alsokeep"}
+	got := diffBranches(before, after, false)
+	if len(got) != 0 {
+		t.Fatalf("unknown before-set must never report branches for deletion, got %v", got)
+	}
+}
+
+func TestDiffBranchesKnownBeforeSet(t *testing.T) {
+	before := map[string]bool{"main": true, "keepme": true}
+	after := []string{"main", "keepme", "newbr"}
+	got := diffBranches(before, after, true)
+	if len(got) != 1 || got[0] != "newbr" {
+		t.Fatalf("created = %v want [newbr]", got)
+	}
+}
