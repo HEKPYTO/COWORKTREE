@@ -205,7 +205,7 @@ func dispatch(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 }
 
 func runSeedAdd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	debug.SetGCPercent(5)
+	debug.SetGCPercent(50)
 	if os.Getenv("GOMAXPROCS") == "" && runtime.NumCPU() > 3 {
 		runtime.GOMAXPROCS(3)
 	}

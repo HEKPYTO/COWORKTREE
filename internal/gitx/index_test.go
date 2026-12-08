@@ -363,15 +363,17 @@ func TestPatchAndVerifyIndexWrongBytes(t *testing.T) {
 		t.Skip("stat patch unsupported on windows")
 	}
 	ctx := context.Background()
-	_, dst, dstRepo := makePatchFixture(t)
-	if err := os.WriteFile(filepath.Join(dst, "tracked.txt"), []byte("wrong!\n"), 0o644); err != nil {
+	src, dst, dstRepo := makePatchFixture(t)
+	copyInto(t, src, dst, "tracked.txt")
+	qualified := map[string]bool{"tracked.txt": true}
+	if err := os.WriteFile(filepath.Join(src, "tracked.txt"), []byte("mutated\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	copyInto(t, src, dst, "tracked.txt")
 	old := time.Unix(946684800, 0)
 	if err := os.Chtimes(filepath.Join(dst, "tracked.txt"), old, old); err != nil {
 		t.Fatal(err)
 	}
-	qualified := map[string]bool{"tracked.txt": true}
 	mismatched, err := dstRepo.PatchAndVerifyIndex(ctx, dst, qualified)
 	if err != nil {
 		t.Fatal(err)
