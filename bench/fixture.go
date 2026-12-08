@@ -59,9 +59,9 @@ func writeRepeated(path string, block []byte, size int64) error {
 func setXattr(path string) {
 	switch runtime.GOOS {
 	case "darwin":
-		_ = exec.Command("xattr", "-w", "user.poc", "yes", path).Run()
+		_ = exec.Command("xattr", "-w", "user.fixture", "yes", path).Run()
 	case "linux":
-		_ = exec.Command("setfattr", "-n", "user.poc", "-v", "yes", path).Run()
+		_ = exec.Command("setfattr", "-n", "user.fixture", "-v", "yes", path).Run()
 	}
 }
 
