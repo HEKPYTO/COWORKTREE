@@ -270,9 +270,13 @@ func metricVals(s CompareSide, metric string) []float64 {
 			vals = append(vals, float64(sm.DFBytes))
 		}
 	case "cold_start":
-		vals = append(vals, s.ColdSamples...)
+		for _, sm := range s.ColdSamples {
+			vals = append(vals, sm.Seconds)
+		}
 	case "warm_start":
-		vals = append(vals, s.WarmSamples...)
+		for _, sm := range s.WarmSamples {
+			vals = append(vals, sm.Seconds)
+		}
 	}
 	return vals
 }
