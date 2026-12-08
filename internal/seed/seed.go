@@ -117,16 +117,27 @@ func cleanup(ctx context.Context, srcRepo, dstRepo gitx.Repo, dstAbs, branch str
 }
 
 func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
-	srcRoot, err := filepath.Abs(repoDir)
+	callerDir, err := filepath.Abs(repoDir)
 	if err != nil {
 		return Result{Mode: engine.Refused}, err
 	}
+	top, err := gitx.New(callerDir).Toplevel(ctx)
+	if err != nil {
+		return Result{Mode: engine.Refused}, err
+	}
+	srcRoot := top
+	if !filepath.IsAbs(srcRoot) {
+		srcRoot = filepath.Join(callerDir, srcRoot)
+	}
+	srcRoot = filepath.Clean(srcRoot)
 	if resolved, err := filepath.EvalSymlinks(srcRoot); err == nil {
 		srcRoot = resolved
 	}
-	dstAbs, err := filepath.Abs(req.Path)
-	if err != nil {
-		return Result{Mode: engine.Refused}, err
+	var dstAbs string
+	if filepath.IsAbs(req.Path) {
+		dstAbs = filepath.Clean(req.Path)
+	} else {
+		dstAbs = filepath.Join(callerDir, req.Path)
 	}
 	before := freeBytes(dstAbs)
 	eng := engine.New()

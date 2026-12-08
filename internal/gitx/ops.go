@@ -67,3 +67,11 @@ func (r Repo) BranchExists(ctx context.Context, branch string) bool {
 func (r Repo) HookPostCheckout(ctx context.Context, zeroOID, headOID string) error {
 	return r.Run(ctx, "hook", "run", "--ignore-missing", "post-checkout", "--", zeroOID, headOID, "1")
 }
+
+func (r Repo) Toplevel(ctx context.Context) (string, error) {
+	out, err := r.Output(ctx, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
+}

@@ -156,3 +156,30 @@ func TestAddHookFailureCleansUp(t *testing.T) {
 		t.Fatalf("branch doomed left behind: %q", out)
 	}
 }
+
+func TestAddFromNestedSubdir(t *testing.T) {
+	repo := makeRepo(t)
+	deep := filepath.Join(repo, "sub", "deep")
+	if err := os.MkdirAll(deep, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Add(context.Background(), deep, Request{Path: "rel-wt", Branch: "nested1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Files != 5 {
+		t.Fatalf("files = %d want 5 seeded from repo root", res.Files)
+	}
+	dst := filepath.Join(deep, "rel-wt")
+	data, err := os.ReadFile(filepath.Join(dst, "tracked.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "tracked\n" {
+		t.Fatalf("tracked = %q", data)
+	}
+	status := runGit(t, dst, "status", "--porcelain")
+	if strings.TrimSpace(status) != "" {
+		t.Fatalf("destination status not clean: %q", status)
+	}
+}
