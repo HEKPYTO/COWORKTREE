@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"coworktree/internal/engine"
+	"coworktree/internal/gitx"
 )
 
 func runGit(t *testing.T, dir string, args ...string) string {
@@ -205,5 +206,35 @@ func TestAddHookFailureWithoutBranchCleansPathBranch(t *testing.T) {
 	out := runGit(t, repo, "branch", "--list", "wtpathbr")
 	if strings.TrimSpace(out) != "" {
 		t.Fatalf("path-named branch left behind: %q", out)
+	}
+}
+
+func TestCleanupWithCanceledContext(t *testing.T) {
+	repo := makeRepo(t)
+	dst := filepath.Join(t.TempDir(), "wt-cancel")
+	runGit(t, repo, "worktree", "add", "--detach", dst, "HEAD")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	cleanup(ctx, gitx.New(repo), dst, nil, true)
+	if _, err := os.Stat(dst); err == nil {
+		t.Fatal("destination left behind after cleanup with canceled context")
+	}
+}
+
+func TestAddCanceledContextRefuses(t *testing.T) {
+	repo := makeRepo(t)
+	dst := filepath.Join(t.TempDir(), "wt-canceled")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := Add(ctx, repo, Request{Path: dst, Branch: "cancelbr"})
+	if err == nil {
+		t.Fatal("expected cancellation error")
+	}
+	if _, serr := os.Stat(dst); serr == nil {
+		t.Fatal("destination left behind")
+	}
+	out := runGit(t, repo, "branch", "--list", "cancelbr")
+	if strings.TrimSpace(out) != "" {
+		t.Fatalf("branch left behind: %q", out)
 	}
 }

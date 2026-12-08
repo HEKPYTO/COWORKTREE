@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"coworktree/internal/disk"
 	"coworktree/internal/engine"
@@ -107,13 +108,21 @@ func qualify(ctx context.Context, repo gitx.Repo, srcRoot string) ([]string, err
 	return rels, nil
 }
 
-func cleanup(ctx context.Context, srcRepo, dstRepo gitx.Repo, dstAbs string, createdBranches []string) {
-	_ = dstRepo.WorktreeUnlock(ctx, dstAbs)
-	_ = dstRepo.WorktreeRemove(ctx, dstAbs)
+func freshCtx(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+}
+
+func cleanup(ctx context.Context, srcRepo gitx.Repo, dstAbs string, createdBranches []string, removeDir bool) {
+	cctx, cancel := freshCtx(ctx)
+	defer cancel()
+	_ = srcRepo.WorktreeUnlock(cctx, dstAbs)
+	_ = srcRepo.WorktreeRemove(cctx, dstAbs)
 	for _, branch := range createdBranches {
-		_ = srcRepo.BranchDelete(ctx, branch)
+		_ = srcRepo.BranchDelete(cctx, branch)
 	}
-	_ = os.RemoveAll(dstAbs)
+	if removeDir {
+		_ = os.RemoveAll(dstAbs)
+	}
 }
 
 func newBranches(ctx context.Context, repo gitx.Repo, before map[string]bool) []string {
@@ -167,12 +176,23 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 	if commit == "" {
 		commit = "HEAD"
 	}
+	dstExisted := false
+	if _, err := os.Stat(dstAbs); err == nil {
+		dstExisted = true
+	}
 	if err := srcRepo.WorktreeAddNoCheckoutLocked(ctx, dstAbs, commit, req.Branch, req.BranchForce, req.Detach, req.Force); err != nil {
+		cctx, cancel := freshCtx(ctx)
+		created := newBranches(cctx, srcRepo, beforeBranches)
+		cancel()
+		cleanup(ctx, srcRepo, dstAbs, created, !dstExisted)
 		return Result{Mode: engine.Refused}, err
 	}
 	dstRepo := gitx.New(dstAbs)
 	fatal := func(err error) (Result, error) {
-		cleanup(ctx, srcRepo, dstRepo, dstAbs, newBranches(ctx, srcRepo, beforeBranches))
+		cctx, cancel := freshCtx(ctx)
+		created := newBranches(cctx, srcRepo, beforeBranches)
+		cancel()
+		cleanup(ctx, srcRepo, dstAbs, created, true)
 		return Result{Mode: engine.Refused}, err
 	}
 	if err := dstRepo.ReadTree(ctx); err != nil {
@@ -203,7 +223,9 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 	if err := dstRepo.HookPostCheckout(ctx, zeroOID, headArg); err != nil {
 		return fatal(fmt.Errorf("post-checkout hook: %w", err))
 	}
-	_ = dstRepo.WorktreeUnlock(ctx, dstAbs)
+	uctx, ucancel := freshCtx(ctx)
+	_ = dstRepo.WorktreeUnlock(uctx, dstAbs)
+	ucancel()
 	after := freeBytes(dstAbs)
 	return Result{Mode: stats.Mode, Files: stats.Files, Apparent: stats.Bytes, DiskBefore: before, DiskAfter: after}, nil
 }
