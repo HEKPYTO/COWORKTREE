@@ -5,9 +5,15 @@ Binary entrypoint for `git coworktree`. The binary is named
 
 ## Behavior
 
-- Supported `add` subset: `-b`, `-B`, `--detach`, `-f`, `--force`, `--`,
-  a path, and an optional commit. Seeded `add` prints one report line,
-  for example `(reflinked) files=302 apparent=39845888B disk=307200B`.
+- Supported `add` subset: `-b`, `-B`, `--detach`, `-f`, `--force`,
+  `--strict`, `--`, a path, and an optional commit. Seeded `add` prints
+  one report line, for example `(reflinked) files=302
+  payload_files=4000 apparent=39845888B payload_apparent=131072000B
+  disk=307200B`.
+- `git coworktree doctor [path]` reports the git version, source and
+  destination filesystems, probe result, strict state, and warnings.
+  It creates no worktree and exits nonzero outside a repository or on
+  an unsupported git version.
 - Every other invocation passes through to native `git worktree` with
   stdout, stderr, environment, and exit code preserved. On unix the
   passthrough replaces the process (`syscall.Exec`); on Windows it runs
