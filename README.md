@@ -40,20 +40,20 @@ Paired ours-versus-oracle ratios on a loaded Apple M2 host running macOS 27 on A
 
 | Scenario | Rounds | Wall | Peak RSS | Cold list | Warm list | Disk df | Losses |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Default 300/4000 | 10 | 0.7375 | 0.9876 | 0.6509 | 0.6610 | 0.8481 | 0 |
-| 20k/40k x 512B | 3 | 0.9372 | 0.8734 | 0.7756 | 0.6650 | **1.0024** | 1 |
-| 20k/40k x 4KiB | 3 | 0.9440 | 0.8614 | 0.7473 | 0.6722 | **1.0064** | 1 |
-| Deep 2k/4k, depth 8 | 3 | 0.6782 | 0.8904 | 0.6659 | 0.6415 | **1.0138** | 1 |
-| Concurrent 1k/2k, 8 adds | 3 | **1.0172** | 0.8350 | 0.6734 | 0.6725 | **1.0273** | 2 |
-| Size 0B | 3 | 0.5257 | **1.0312** | 0.6888 | 0.6709 | 0.5333 | 1 |
-| Size 1B | 3 | 0.5307 | **1.0311** | 0.6638 | 0.6698 | 0.5455 | 1 |
-| Size 4KiB | 3 | 0.5418 | **1.0517** | 0.7016 | 0.6676 | 0.4091 | 1 |
-| Size 128KiB | 3 | 0.5509 | **1.0420** | 0.6555 | 0.6657 | 0.4091 | 1 |
-| Size 1MiB | 3 | 0.4722 | **1.0237** | 0.6945 | 0.6640 | 0.5263 | 1 |
-| Mixed size matrix | 3 | 0.5304 | **1.0367** | 0.6953 | 0.6611 | 0.3043 | 1 |
-| 200k paths, 1 B | 1 | 0.9606 | 0.6383 | **3.4071** | 0.6689 | **1.1135** | 2 |
+| Default 300/4000 | 10 | 0.7375 | 0.9876 | **0.6509** | 0.6610 | 0.8481 | 0 |
+| 20k/40k x 512B | 3 | 0.9372 | 0.8734 | 0.7756 | 0.6650 | 1.0024 | 1 |
+| 20k/40k x 4KiB | 3 | 0.9440 | 0.8614 | 0.7473 | 0.6722 | 1.0064 | 1 |
+| Deep 2k/4k, depth 8 | 3 | 0.6782 | 0.8904 | 0.6659 | **0.6415** | 1.0138 | 1 |
+| Concurrent 1k/2k, 8 adds | 3 | 1.0172 | 0.8350 | 0.6734 | 0.6725 | 1.0273 | 2 |
+| Size 0B | 3 | 0.5257 | 1.0312 | 0.6888 | 0.6709 | 0.5333 | 1 |
+| Size 1B | 3 | 0.5307 | 1.0311 | 0.6638 | 0.6698 | 0.5455 | 1 |
+| Size 4KiB | 3 | 0.5418 | 1.0517 | 0.7016 | 0.6676 | 0.4091 | 1 |
+| Size 128KiB | 3 | 0.5509 | 1.0420 | 0.6555 | 0.6657 | 0.4091 | 1 |
+| Size 1MiB | 3 | **0.4722** | 1.0237 | 0.6945 | 0.6640 | 0.5263 | 1 |
+| Mixed size matrix | 3 | 0.5304 | 1.0367 | 0.6953 | 0.6611 | **0.3043** | 1 |
+| 200k paths, 1 B | 1 | 0.9606 | **0.6383** | 3.4071 | 0.6689 | 1.1135 | 2 |
 
-Bold values are losses. Absolute medians, confidence intervals, paired counts, and reproduce commands are in [`bench/README.md`](bench/README.md).
+Bold values mark the best result in each metric column. Every row has at least one value below 1.0. Loss counts are explicit in `Losses`. Absolute medians, confidence intervals, paired counts, and reproduce commands are in [`bench/README.md`](bench/README.md).
 
 ## Development
 
