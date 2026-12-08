@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"coworktree/internal/gitx"
+	"coworktree/internal/lifecycle"
 	"coworktree/internal/policy"
 	"coworktree/internal/seed"
 )
@@ -78,8 +79,15 @@ func passthroughDecision(args []string, indexSet, gitOK, sparse bool) bool {
 	return false
 }
 
+func isListSizes(args []string) bool {
+	return len(args) == 2 && args[0] == "list" && args[1] == "--sizes"
+}
+
 func NeedsPassthrough(ctx context.Context, args []string) bool {
 	if len(args) != 0 && args[0] == "doctor" {
+		return false
+	}
+	if isListSizes(args) {
 		return false
 	}
 	if len(args) == 0 || args[0] != "add" {
@@ -125,6 +133,9 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	if len(args) != 0 && args[0] == "doctor" {
 		return runDoctor(ctx, args, stdout, stderr)
 	}
+	if isListSizes(args) {
+		return runListSizes(ctx, stdout, stderr)
+	}
 	if NeedsPassthrough(ctx, args) {
 		return runGitWorktree(ctx, args, stdin, stdout, stderr, os.Environ())
 	}
@@ -147,6 +158,16 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		used = res.DiskBefore - res.DiskAfter
 	}
 	fmt.Fprintf(stdout, "(%s) files=%d payload_files=%d apparent=%dB payload_apparent=%dB disk=%dB\n", res.Mode.String(), res.Files, res.PayloadFiles, res.Apparent, res.PayloadApparent, used)
+	return 0
+}
+
+func runListSizes(ctx context.Context, stdout io.Writer, stderr io.Writer) int {
+	rows, err := lifecycle.List(ctx, ".")
+	if err != nil {
+		fmt.Fprintf(stderr, "coworktree: list --sizes: %v\n", err)
+		return 1
+	}
+	fmt.Fprint(stdout, lifecycle.Format(rows))
 	return 0
 }
 
