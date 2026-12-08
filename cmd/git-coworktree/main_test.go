@@ -186,3 +186,58 @@ func TestCompletionSmokeViaBinary(t *testing.T) {
 		_ = run(t, t.TempDir(), tc.shell, "-n", script)
 	}
 }
+func TestSigkillDuringHookRetrySucceeds(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix signals")
+	}
+	bin := buildBin(t)
+	repo := makeRepo(t)
+	ready := filepath.Join(t.TempDir(), "hook-ready")
+	hookPath := filepath.Join(repo, ".git", "hooks", "post-checkout")
+	script := "#!/bin/sh\n: > \"$COWORKTREE_READY\"\nexec sleep 30 >/dev/null 2>/dev/null\n"
+	if err := os.WriteFile(hookPath, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(t.TempDir(), "wt-kill")
+	cmd := exec.Command(bin, "add", "-b", "killbr", dst)
+	cmd.Dir = repo
+	cmd.Env = append(os.Environ(), "COWORKTREE_READY="+ready)
+	var out strings.Builder
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			_ = cmd.Process.Kill()
+			t.Fatalf("hook never started, output: %s", out.String())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Wait(); err == nil {
+		t.Fatalf("expected killed process, output: %s", out.String())
+	}
+	_ = exec.Command("git", "-C", repo, "worktree", "unlock", dst).Run()
+	_ = exec.Command("git", "-C", repo, "worktree", "remove", "--force", dst).Run()
+	_ = exec.Command("git", "-C", repo, "branch", "-D", "killbr").Run()
+	_ = exec.Command("git", "-C", repo, "worktree", "prune").Run()
+	if err := os.Remove(hookPath); err != nil {
+		t.Fatal(err)
+	}
+	retry := run(t, repo, bin, "add", "-b", "killretry", dst)
+	if !strings.Contains(retry, "files=1") {
+		t.Fatalf("retry report = %q", retry)
+	}
+	status := run(t, dst, "git", "status", "--porcelain")
+	if strings.TrimSpace(status) != "" {
+		t.Fatalf("retry status not clean: %q", status)
+	}
+}

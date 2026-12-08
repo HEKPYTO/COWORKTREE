@@ -172,13 +172,17 @@ func acquireDestinationLock(dstAbs string) (func(), error) {
 		return nil, err
 	}
 	lockPath := dstAbs + ".coworktree-lock"
-	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
+		return nil, fmt.Errorf("destination %s lock: %w", dstAbs, err)
+	}
+	if err := lockFile(f); err != nil {
+		_ = f.Close()
 		return nil, fmt.Errorf("destination %s is already being added: %w", dstAbs, err)
 	}
 	return func() {
+		_ = unlockFile(f)
 		_ = f.Close()
-		_ = os.Remove(lockPath)
 	}, nil
 }
 func isRegisteredWorktree(ctx context.Context, repo gitx.Repo, dstAbs string) bool {
