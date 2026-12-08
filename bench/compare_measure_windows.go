@@ -24,12 +24,12 @@ func rssMethodText() string {
 }
 
 var (
-	sotaKernel32      = syscall.NewLazyDLL("kernel32.dll")
-	sotaOpenProcess   = sotaKernel32.NewProc("OpenProcess")
-	sotaPsapi         = syscall.NewLazyDLL("psapi.dll")
-	sotaGetProcessMem = sotaPsapi.NewProc("GetProcessMemoryInfo")
-	processQueryInfo  = uintptr(0x1000)
-	processVMRead     = uintptr(0x0010)
+	compareKernel32      = syscall.NewLazyDLL("kernel32.dll")
+	compareOpenProcess   = compareKernel32.NewProc("OpenProcess")
+	comparePsapi         = syscall.NewLazyDLL("psapi.dll")
+	compareGetProcessMem = comparePsapi.NewProc("GetProcessMemoryInfo")
+	processQueryInfo     = uintptr(0x1000)
+	processVMRead        = uintptr(0x0010)
 )
 
 type processMemoryCounters struct {
@@ -46,14 +46,14 @@ type processMemoryCounters struct {
 }
 
 func peakWorkingSetBytes(pid int) int64 {
-	h, _, _ := sotaOpenProcess.Call(processQueryInfo|processVMRead, 0, uintptr(pid))
+	h, _, _ := compareOpenProcess.Call(processQueryInfo|processVMRead, 0, uintptr(pid))
 	if h == 0 {
 		return 0
 	}
 	defer syscall.CloseHandle(syscall.Handle(h))
 	var pmc processMemoryCounters
 	pmc.CB = uint32(unsafe.Sizeof(pmc))
-	r, _, _ := sotaGetProcessMem.Call(h, uintptr(unsafe.Pointer(&pmc)))
+	r, _, _ := compareGetProcessMem.Call(h, uintptr(unsafe.Pointer(&pmc)))
 	if r == 0 {
 		return 0
 	}

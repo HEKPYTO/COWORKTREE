@@ -1,6 +1,7 @@
 package payload
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -21,6 +22,7 @@ type Options struct {
 	DestRoot   string
 	Strict     bool
 	Log        io.Writer
+	Prepared   *Prepared
 }
 
 type Result struct {
@@ -31,33 +33,115 @@ type Result struct {
 	VenvBuilt bool
 }
 
-func lsFilesZ(ctx context.Context, repo gitx.Repo, args ...string) ([]string, error) {
-	out, err := repo.Output(ctx, args...)
-	if err != nil {
-		return nil, err
+type Prepared struct {
+	selected []string
+	missing  bool
+	err      error
+}
+
+func Prepare(ctx context.Context, repo gitx.Repo, sourceRoot string) *Prepared {
+	if _, err := os.Stat(filepath.Join(sourceRoot, ".worktreeinclude")); err != nil {
+		if os.IsNotExist(err) {
+			return &Prepared{missing: true}
+		}
+		return &Prepared{err: err}
 	}
-	var paths []string
-	for _, p := range strings.Split(string(out), "\x00") {
-		if p != "" {
-			paths = append(paths, p)
+	selected, err := selectedPaths(ctx, repo, sourceRoot)
+	return &Prepared{selected: selected, err: err}
+}
+
+func nextRecordZ(data []byte, off int) ([]byte, int) {
+	if off >= len(data) {
+		return nil, off
+	}
+	end := bytes.IndexByte(data[off:], 0)
+	if end == -1 {
+		return data[off:], len(data)
+	}
+	return data[off : off+end], off + end + 1
+}
+
+func mergeIntersectionZ(a, b []byte) []string {
+	var out []string
+	ai, bi := 0, 0
+	for ai != len(a) && bi != len(b) {
+		ra, na := nextRecordZ(a, ai)
+		rb, nb := nextRecordZ(b, bi)
+		if len(ra) == 0 {
+			ai = na
+			continue
+		}
+		if len(rb) == 0 {
+			bi = nb
+			continue
+		}
+		switch bytes.Compare(ra, rb) {
+		case 0:
+			out = append(out, string(ra))
+			ai, bi = na, nb
+		case -1:
+			ai = na
+		default:
+			bi = nb
 		}
 	}
-	return paths, nil
+	return out
+}
+func isSortedZ(data []byte) bool {
+	var prev []byte
+	off := 0
+	for off != len(data) {
+		rec, next := nextRecordZ(data, off)
+		if prev != nil && bytes.Compare(prev, rec) == 1 {
+			return false
+		}
+		prev = rec
+		off = next
+	}
+	return true
+}
+
+func mapIntersectionZ(a, b []byte) []string {
+	set := map[string]bool{}
+	off := 0
+	for off != len(b) {
+		rec, next := nextRecordZ(b, off)
+		if len(rec) != 0 {
+			set[string(rec)] = true
+		}
+		off = next
+	}
+	var out []string
+	seen := map[string]bool{}
+	off = 0
+	for off != len(a) {
+		rec, next := nextRecordZ(a, off)
+		if len(rec) != 0 {
+			s := string(rec)
+			if set[s] && !seen[s] {
+				seen[s] = true
+				out = append(out, s)
+			}
+		}
+		off = next
+	}
+	sort.Strings(out)
+	return out
 }
 
 func selectedPaths(ctx context.Context, repo gitx.Repo, sourceRoot string) ([]string, error) {
 	includeFile := filepath.Join(sourceRoot, ".worktreeinclude")
-	var ignored, included []string
+	var ignoredOut, includedOut []byte
 	errs := make([]error, 2)
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		ignored, errs[0] = lsFilesZ(ctx, repo, "ls-files", "-o", "-i", "--exclude-standard", "-z")
+		ignoredOut, errs[0] = repo.Output(ctx, "ls-files", "-o", "-i", "--exclude-standard", "-z")
 	}()
 	go func() {
 		defer wg.Done()
-		included, errs[1] = lsFilesZ(ctx, repo, "ls-files", "-o", "-i", "--exclude-from="+includeFile, "-z")
+		includedOut, errs[1] = repo.Output(ctx, "ls-files", "-o", "-i", "--exclude-from="+includeFile, "-z")
 	}()
 	wg.Wait()
 	for _, err := range errs {
@@ -65,18 +149,10 @@ func selectedPaths(ctx context.Context, repo gitx.Repo, sourceRoot string) ([]st
 			return nil, err
 		}
 	}
-	includedSet := make(map[string]bool, len(included))
-	for _, p := range included {
-		includedSet[p] = true
+	if isSortedZ(ignoredOut) && isSortedZ(includedOut) {
+		return mergeIntersectionZ(ignoredOut, includedOut), nil
 	}
-	var selected []string
-	for _, p := range ignored {
-		if includedSet[p] {
-			selected = append(selected, p)
-		}
-	}
-	sort.Strings(selected)
-	return selected, nil
+	return mapIntersectionZ(ignoredOut, includedOut), nil
 }
 
 func dirPerm(mode fs.FileMode) fs.FileMode {
@@ -354,16 +430,17 @@ func Place(ctx context.Context, repo gitx.Repo, opts Options) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return res, err
 	}
-	if _, err := os.Stat(filepath.Join(opts.SourceRoot, ".worktreeinclude")); err != nil {
-		if os.IsNotExist(err) {
-			return res, nil
-		}
-		return res, err
+	prep := opts.Prepared
+	if prep == nil {
+		prep = Prepare(ctx, repo, opts.SourceRoot)
 	}
-	selected, err := selectedPaths(ctx, repo, opts.SourceRoot)
-	if err != nil {
-		return res, err
+	if prep.missing {
+		return res, nil
 	}
+	if prep.err != nil {
+		return res, prep.err
+	}
+	selected := prep.selected
 	if len(selected) == 0 {
 		return res, nil
 	}
