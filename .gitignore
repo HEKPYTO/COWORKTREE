@@ -4,5 +4,6 @@
 *.md
 !README.md
 !**/README.md
+!SKILL.md
 !LICENSE
 docs/
