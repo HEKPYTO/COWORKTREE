@@ -133,7 +133,10 @@ func EvaluatePrune(ctx context.Context, dir string, opts PruneOptions, now time.
 	if err != nil {
 		return nil, err
 	}
-	mainRepo := gitx.New(dir)
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	mainRepo := gitx.New(rows[0].Path)
 	var verdicts []PruneVerdict
 	for i, row := range rows {
 		if i == 0 || row.Bare {

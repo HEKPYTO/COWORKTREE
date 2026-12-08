@@ -57,6 +57,7 @@ func pruneFixture(t *testing.T) (string, string, string, string) {
 	}
 	runGit(t, repo, "add", "a.txt")
 	runGit(t, repo, "commit", "-q", "-m", "init")
+
 	base := t.TempDir()
 	merged := filepath.Join(base, "merged")
 	dirty := filepath.Join(base, "dirty")
@@ -143,5 +144,19 @@ func TestPruneDryRunAgeAndSize(t *testing.T) {
 	}
 	if v := verdictFor(t, verdicts, merged); v.Verdict != "candidate" {
 		t.Fatalf("small threshold verdict = %+v", v)
+	}
+}
+
+func TestPruneMergedRootsAtMainWorktree(t *testing.T) {
+	_, merged, _, unmerged := pruneFixture(t)
+	verdicts, err := EvaluatePrune(context.Background(), unmerged, PruneOptions{DryRun: true, Merged: true}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := verdictFor(t, verdicts, merged); v.Verdict != "candidate" {
+		t.Fatalf("merged verdict from unmerged cwd = %+v", v)
+	}
+	if v := verdictFor(t, verdicts, unmerged); v.Verdict != "excluded" || !strings.Contains(v.Reason, "merged") {
+		t.Fatalf("unmerged verdict from its own cwd = %+v", v)
 	}
 }
