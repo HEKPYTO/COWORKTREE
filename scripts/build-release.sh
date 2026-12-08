@@ -19,7 +19,7 @@ for target in darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 wi
     bin="git-coworktree.exe"
   fi
   mkdir -p "$staging/$top"
-  CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags "-X main.version=$version -X main.commit=$commit" -o "$staging/$top/$bin" ./cmd/git-coworktree
+  CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags "-s -w -X main.version=$version -X main.commit=$commit" -o "$staging/$top/$bin" ./cmd/git-coworktree
   if [ "$os" = "windows" ]; then
     archive="${top}.zip"
     (cd "$staging" && zip -qr "$out_abs/$archive" "$top")

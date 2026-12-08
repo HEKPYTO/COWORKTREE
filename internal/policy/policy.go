@@ -93,20 +93,16 @@ func Qualified(ctx context.Context, repo gitx.Repo, srcRoot string) ([]string, e
 	var dirty map[string]string
 	var modes map[string]string
 	var flags map[string]gitx.LsFlags
-	errs := make([]error, 3)
+	errs := make([]error, 2)
 	var wg sync.WaitGroup
-	wg.Add(3)
+	wg.Add(2)
 	go func() {
 		defer wg.Done()
 		dirty, errs[0] = repo.StatusPorcelainZ(ctx)
 	}()
 	go func() {
 		defer wg.Done()
-		modes, errs[1] = repo.LsFilesModes(ctx)
-	}()
-	go func() {
-		defer wg.Done()
-		flags, errs[2] = repo.LsFilesFlags(ctx)
+		modes, flags, errs[1] = repo.LsFilesModesFlags(ctx)
 	}()
 	wg.Wait()
 	for _, err := range errs {

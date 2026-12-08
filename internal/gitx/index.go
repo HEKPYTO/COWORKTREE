@@ -257,30 +257,54 @@ func (r Repo) PatchAndVerifyIndex(ctx context.Context, worktreeRoot string, qual
 	if pathErr != nil {
 		return nil, pathErr
 	}
+	mm, flush, err := r.patchAndVerifyIndex(ctx, worktreeRoot, qualified, format, path)
+	if err != nil {
+		if flush != nil {
+			_ = flush()
+		}
+		return nil, err
+	}
+	if err := flush(); err != nil {
+		return nil, err
+	}
+	return mm, nil
+}
+func (r Repo) PatchAndVerifyIndexPre(ctx context.Context, worktreeRoot string, qualified map[string]bool, format, path string) ([]string, func() error, error) {
+	if format != "sha1" {
+		return nil, nil, fmt.Errorf("%w: object format %s", errIndexUnsupported, format)
+	}
+	return r.patchAndVerifyIndex(ctx, worktreeRoot, qualified, format, path)
+}
+func (r Repo) patchAndVerifyIndex(ctx context.Context, worktreeRoot string, qualified map[string]bool, format, path string) ([]string, func() error, error) {
 	info, err := os.Stat(path)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	entries, bodyEnd, err := parseIndex(data)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	out, err := patchParsedIndex(data, entries, bodyEnd, worktreeRoot, qualified)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	perm := info.Mode().Perm()
 	if perm == 0 {
 		perm = 0o644
 	}
 	if err := writeIndexAtomic(path, perm, out); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return verifyParsed(ctx, worktreeRoot, entries, qualified)
+	flush := func() error { return syncIndexFile(path) }
+	mm, err := verifyParsed(ctx, worktreeRoot, entries, qualified)
+	if err != nil {
+		return nil, flush, err
+	}
+	return mm, flush, nil
 }
 
 func writeIndexAtomic(path string, perm os.FileMode, data []byte) error {
@@ -304,10 +328,6 @@ func writeIndexAtomic(path string, perm os.FileMode, data []byte) error {
 		tmp.Close()
 		return err
 	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return err
-	}
 	if err := tmp.Close(); err != nil {
 		return err
 	}
@@ -316,6 +336,14 @@ func writeIndexAtomic(path string, perm os.FileMode, data []byte) error {
 	}
 	done = true
 	return nil
+}
+func syncIndexFile(path string) error {
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return f.Sync()
 }
 func blobMatches(path string, oid [20]byte) (bool, error) {
 	info, err := os.Lstat(path)

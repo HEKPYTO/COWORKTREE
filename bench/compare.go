@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-type compareRatios struct {
+type CompareRatios struct {
 	AddWall   *float64 `json:"add_wall"`
 	PeakRSS   *float64 `json:"peak_rss"`
 	ColdStart *float64 `json:"cold_start"`
@@ -20,7 +20,7 @@ type compareRatios struct {
 	Max       *float64 `json:"max_ratio"`
 }
 
-type compareSample struct {
+type CompareSample struct {
 	Seconds     float64 `json:"seconds"`
 	DFBytes     int64   `json:"df_bytes"`
 	Tracked     int64   `json:"tracked"`
@@ -37,33 +37,33 @@ type compareFixture struct {
 	SparseBytes  int64 `json:"sparse_bytes"`
 }
 
-type compareSide struct {
-	Name              string       `json:"name"`
-	Binary            string       `json:"binary"`
-	BinarySHA256      string       `json:"binary_sha256,omitempty"`
-	AddMedianSeconds  *float64     `json:"add_median_seconds"`
-	AddSamples        []compareSample `json:"add_samples"`
-	AddMedianDFBytes  *int64       `json:"add_median_df_bytes"`
-	Errors            int          `json:"errors"`
-	StatusClean       bool         `json:"status_clean"`
-	WorkOK            bool         `json:"work_ok"`
-	PeakRSSBytes      *int64       `json:"peak_rss_bytes"`
-	PeakRSSRaw        *int64       `json:"peak_rss_raw"`
-	PeakRSSUnit       string       `json:"peak_rss_unit,omitempty"`
-	PeakRSSRunSeconds *float64     `json:"peak_rss_run_seconds"`
-	PeakRSSWorkOK     bool         `json:"peak_rss_work_ok"`
-	ListSeconds       []float64    `json:"list_seconds"`
-	ListOK            bool         `json:"list_ok"`
-	ColdStartSeconds  *float64     `json:"cold_start_seconds"`
-	WarmStartSeconds  *float64     `json:"warm_start_seconds"`
-	Error             string       `json:"error,omitempty"`
+type CompareSide struct {
+	Name              string          `json:"name"`
+	Binary            string          `json:"binary"`
+	BinarySHA256      string          `json:"binary_sha256,omitempty"`
+	AddMedianSeconds  *float64        `json:"add_median_seconds"`
+	AddSamples        []CompareSample `json:"add_samples"`
+	AddMedianDFBytes  *int64          `json:"add_median_df_bytes"`
+	Errors            int             `json:"errors"`
+	StatusClean       bool            `json:"status_clean"`
+	WorkOK            bool            `json:"work_ok"`
+	PeakRSSBytes      *int64          `json:"peak_rss_bytes"`
+	PeakRSSRaw        *int64          `json:"peak_rss_raw"`
+	PeakRSSUnit       string          `json:"peak_rss_unit,omitempty"`
+	PeakRSSRunSeconds *float64        `json:"peak_rss_run_seconds"`
+	PeakRSSWorkOK     bool            `json:"peak_rss_work_ok"`
+	ListSeconds       []float64       `json:"list_seconds"`
+	ListOK            bool            `json:"list_ok"`
+	ColdStartSeconds  *float64        `json:"cold_start_seconds"`
+	WarmStartSeconds  *float64        `json:"warm_start_seconds"`
+	Error             string          `json:"error,omitempty"`
 }
 
-func (s compareSide) correctnessOK() bool {
+func (s CompareSide) correctnessOK() bool {
 	return s.WorkOK && s.PeakRSSWorkOK && s.ListOK && s.Errors == 0 && s.Error == ""
 }
 
-type compareReport struct {
+type CompareReport struct {
 	Schema         string            `json:"schema"`
 	GeneratedAt    string            `json:"generated_at"`
 	Hostname       string            `json:"hostname"`
@@ -74,15 +74,15 @@ type compareReport struct {
 	Git            string            `json:"git"`
 	Go             string            `json:"go"`
 	FreeStartBytes int64             `json:"free_start_bytes"`
-	Fixture        compareFixture       `json:"fixture"`
+	Fixture        compareFixture    `json:"fixture"`
 	Runs           int               `json:"runs"`
 	Warmup         int               `json:"warmup"`
 	OursPath       string            `json:"ours_path"`
 	OraclePath     string            `json:"oracle_path"`
 	VerifyCommand  string            `json:"verify_command"`
 	Method         map[string]string `json:"method"`
-	Sides          []compareSide        `json:"sides"`
-	Ratios         compareRatios        `json:"ratios"`
+	Sides          []CompareSide     `json:"sides"`
+	Ratios         CompareRatios     `json:"ratios"`
 	LowerIsBetter  bool              `json:"lower_is_better"`
 	Target         float64           `json:"target_max_ratio"`
 	Pass           bool              `json:"pass"`
@@ -104,7 +104,7 @@ func ratioPtr(ours, oracle float64) *float64 {
 	return &r
 }
 
-func computeMaxRatio(r compareRatios) (float64, bool) {
+func computeMaxRatio(r CompareRatios) (float64, bool) {
 	vals := []*float64{r.AddWall, r.PeakRSS, r.ColdStart, r.WarmStart, r.Disk}
 	m := 0.0
 	for i, v := range vals {
@@ -118,7 +118,7 @@ func computeMaxRatio(r compareRatios) (float64, bool) {
 	return m, true
 }
 
-func comparePass(r compareRatios, correctnessOK bool) bool {
+func comparePass(r CompareRatios, correctnessOK bool) bool {
 	m, ok := computeMaxRatio(r)
 	return ok && correctnessOK && 1.0 >= m
 }
