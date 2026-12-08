@@ -8,9 +8,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
+	"sync"
 	"time"
 
+	"coworktree/internal/engine"
 	"coworktree/internal/gitx"
 	"coworktree/internal/hook"
 	"coworktree/internal/lifecycle"
@@ -112,11 +115,24 @@ func NeedsPassthrough(ctx context.Context, args []string) bool {
 	}
 	indexSet := os.Getenv("GIT_INDEX_FILE") != ""
 	repo := gitx.New(".")
-	v, err := repo.Version(ctx)
-	gitOK := err == nil && gitx.SupportsSeed(v)
+	var v gitx.Version
+	var verr error
+	var active bool
+	var serr error
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		v, verr = repo.Version(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		active, serr = repo.SparseCheckoutActive(ctx)
+	}()
+	wg.Wait()
+	gitOK := verr == nil && gitx.SupportsSeed(v)
 	sparse := true
 	if gitOK {
-		active, serr := repo.SparseCheckoutActive(ctx)
 		sparse = serr != nil || active
 	}
 	return passthroughDecision(args, indexSet, gitOK, sparse)
@@ -144,6 +160,18 @@ func runGitWorktree(ctx context.Context, args []string, stdin io.Reader, stdout,
 }
 
 func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	return dispatch(ctx, args, stdin, stdout, stderr, func() int {
+		return runGitWorktree(ctx, args, stdin, stdout, stderr, os.Environ())
+	})
+}
+
+func Dispatch(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, env []string) int {
+	return dispatch(ctx, args, stdin, stdout, stderr, func() int {
+		return Passthrough(ctx, args, stdin, stdout, stderr, env)
+	})
+}
+
+func dispatch(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, passthrough func() int) int {
 	if len(args) != 0 && args[0] == "doctor" {
 		return runDoctor(ctx, args, stdout, stderr)
 	}
@@ -164,27 +192,28 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return runPruneDryRun(ctx, args[1:], stdout, stderr)
 	}
 	if NeedsPassthrough(ctx, args) {
-		return runGitWorktree(ctx, args, stdin, stdout, stderr, os.Environ())
+		return passthrough()
 	}
+	return runSeedAdd(ctx, args, stdin, stdout, stderr)
+}
+
+func runSeedAdd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	debug.SetGCPercent(20)
 	req, _ := parseAdd(args[1:])
 	req.Log = stderr
 	cwd, err := os.Getwd()
 	if err != nil {
 		fmt.Fprintf(stderr, "coworktree: %v\n", err)
-		fmt.Fprintln(stdout, "(refused) files=0 payload_files=0 apparent=0B payload_apparent=0B disk=0B")
+		fmt.Fprint(stdout, seed.Result{Mode: engine.Refused}.Summary())
 		return 1
 	}
 	res, err := seed.Add(ctx, cwd, req)
 	if err != nil {
 		fmt.Fprintf(stderr, "coworktree: %v\n", err)
-		fmt.Fprintln(stdout, "(refused) files=0 payload_files=0 apparent=0B payload_apparent=0B disk=0B")
+		fmt.Fprint(stdout, seed.Result{Mode: engine.Refused}.Summary())
 		return 1
 	}
-	var used uint64
-	if res.DiskBefore > res.DiskAfter {
-		used = res.DiskBefore - res.DiskAfter
-	}
-	fmt.Fprintf(stdout, "(%s) files=%d payload_files=%d apparent=%dB payload_apparent=%dB disk=%dB\n", res.Mode.String(), res.Files, res.PayloadFiles, res.Apparent, res.PayloadApparent, used)
+	fmt.Fprint(stdout, res.Summary())
 	return 0
 }
 

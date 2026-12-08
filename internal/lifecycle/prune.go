@@ -44,10 +44,14 @@ func parseAgeDuration(s string) (time.Duration, error) {
 	return time.ParseDuration(s)
 }
 
+func isPruneExtensionFlag(t string) bool {
+	return t == "--merged" || t == "--older-than" || t == "--max-size" || strings.HasPrefix(t, "--older-than=") || strings.HasPrefix(t, "--max-size=")
+}
+
 func ParsePruneArgs(args []string) (PruneOptions, bool, error) {
 	found := false
 	for _, t := range args {
-		if t == "--merged" || t == "--older-than" || t == "--max-size" || strings.HasPrefix(t, "--older-than=") || strings.HasPrefix(t, "--max-size=") {
+		if isPruneExtensionFlag(t) {
 			found = true
 		}
 	}
@@ -118,10 +122,7 @@ func HasPruneExtension(args []string) bool {
 		return false
 	}
 	for _, t := range args[1:] {
-		if t == "--merged" || t == "--older-than" || t == "--max-size" {
-			return true
-		}
-		if strings.HasPrefix(t, "--older-than=") || strings.HasPrefix(t, "--max-size=") {
+		if isPruneExtensionFlag(t) {
 			return true
 		}
 	}

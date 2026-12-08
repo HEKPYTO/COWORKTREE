@@ -239,6 +239,43 @@ func TestAddHookFailureLeavesNoRemains(t *testing.T) {
 	assertNoRemains(t, repo, dst, "hookfail")
 }
 
+func TestAddFailureRestoresEmptyDestination(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("hook script requires unix")
+	}
+	repo := makePayloadRepo(t)
+	dst := filepath.Join(t.TempDir(), "wt-emptyfail")
+	if err := os.MkdirAll(dst, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	hookPath := filepath.Join(repo, ".git", "hooks", "post-checkout")
+	writeFile(t, hookPath, "#!/bin/sh\nexit 1\n")
+	if err := os.Chmod(hookPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Add(context.Background(), repo, Request{Path: dst, Branch: "emptyfail"}); err == nil {
+		t.Fatal("expected hook failure")
+	}
+	info, err := os.Stat(dst)
+	if err != nil {
+		t.Fatal("pre-existing empty destination must be restored")
+	}
+	if !info.IsDir() {
+		t.Fatalf("restored destination is not a directory: %v", info.Mode())
+	}
+	entries, err := os.ReadDir(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("restored destination must be empty, got %v", entries)
+	}
+	out := runGit(t, repo, "branch", "--list", "emptyfail")
+	if strings.TrimSpace(out) != "" {
+		t.Fatalf("branch remains: %q", out)
+	}
+}
+
 func TestAddExistingDestinationPreserved(t *testing.T) {
 	repo := makeRepo(t)
 	dst := filepath.Join(t.TempDir(), "wt-existing")

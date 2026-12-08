@@ -127,7 +127,7 @@ Delete the branch yourself after removing the worktree.
 ## Safety
 
 - One writable worktree per agent. Never share a writable tree.
-- Never use hardlinks for a writable tree. In-place writes corrupt siblings.
+- coworktree preserves source hardlink groups when seeding. Never hardlink independent files into a writable tree: in-place writes corrupt siblings.
 - Never push, tag, or publish from an agent task unless the owner asks.
 - Create worktrees outside the source tree and remove the ones you create.
 - On a dirty source tree, stop. Do not hide user changes.

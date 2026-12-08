@@ -96,17 +96,6 @@ func (r Repo) Run(ctx context.Context, args ...string) error {
 	return nil
 }
 
-func (r Repo) RunWithInput(ctx context.Context, input []byte, args ...string) error {
-	c := r.cmd(ctx, args...)
-	c.Stdin = bytes.NewReader(input)
-	var stderr bytes.Buffer
-	c.Stderr = &stderr
-	if err := c.Run(); err != nil {
-		return fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
-	}
-	return nil
-}
-
 func (r Repo) Output(ctx context.Context, args ...string) ([]byte, error) {
 	c := r.cmd(ctx, args...)
 	var stderr bytes.Buffer

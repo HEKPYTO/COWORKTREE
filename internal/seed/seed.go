@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"coworktree/internal/disk"
@@ -40,6 +41,17 @@ type Result struct {
 	fastIndexed     bool
 }
 
+func (r Result) DiskUsed() uint64 {
+	if r.DiskBefore > r.DiskAfter {
+		return r.DiskBefore - r.DiskAfter
+	}
+	return 0
+}
+
+func (r Result) Summary() string {
+	return fmt.Sprintf("(%s) files=%d payload_files=%d apparent=%dB payload_apparent=%dB disk=%dB\n", r.Mode.String(), r.Files, r.PayloadFiles, r.Apparent, r.PayloadApparent, r.DiskUsed())
+}
+
 func resolveFastIndex(ctx context.Context, repo gitx.Repo, req Request, logw io.Writer) bool {
 	if req.FastIndex != nil {
 		return *req.FastIndex
@@ -62,16 +74,27 @@ func resolveFastIndex(ctx context.Context, repo gitx.Repo, req Request, logw io.
 	return v
 }
 func conversionRewrites(ctx context.Context, repo gitx.Repo) bool {
-	ac, err := repo.ConfigString(ctx, "core.autocrlf")
-	if err != nil {
+	var ac, eol string
+	var acErr, eolErr error
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		ac, acErr = repo.ConfigString(ctx, "core.autocrlf")
+	}()
+	go func() {
+		defer wg.Done()
+		eol, eolErr = repo.ConfigString(ctx, "core.eol")
+	}()
+	wg.Wait()
+	if acErr != nil {
 		return true
 	}
 	v := strings.ToLower(strings.TrimSpace(ac))
 	if v != "" && v != "false" && v != "no" && v != "off" && v != "0" {
 		return true
 	}
-	eol, err := repo.ConfigString(ctx, "core.eol")
-	if err != nil {
+	if eolErr != nil {
 		return true
 	}
 	return strings.ToLower(strings.TrimSpace(eol)) == "crlf"
@@ -90,6 +113,10 @@ var qualifyFn = func(ctx context.Context, repo gitx.Repo, srcRoot string) ([]str
 }
 var worktreeAddFn = func(ctx context.Context, repo gitx.Repo, path, commit, branch string, branchForce, detach, force bool) error {
 	return repo.WorktreeAddNoCheckoutLocked(ctx, path, commit, branch, branchForce, detach, force)
+}
+
+var resetHardFn = func(ctx context.Context, repo gitx.Repo) error {
+	return repo.ResetHard(ctx)
 }
 
 func isBlocked(rel string, files map[string]bool, dirs map[string]bool) bool {
@@ -221,9 +248,13 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 	if err != nil {
 		return Result{Mode: engine.Refused}, err
 	}
-	top, err := gitx.New(callerDir).Toplevel(ctx)
-	if err != nil {
-		return Result{Mode: engine.Refused}, err
+	top, fastOK := gitx.FastToplevel(callerDir)
+	if !fastOK {
+		var err error
+		top, err = gitx.New(callerDir).Toplevel(ctx)
+		if err != nil {
+			return Result{Mode: engine.Refused}, err
+		}
 	}
 	srcRoot := top
 	if !filepath.IsAbs(srcRoot) {
@@ -250,21 +281,37 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 	defer unlockDst()
 	srcRepo := gitx.New(srcRoot)
 	strict := req.Strict
+	var strictVal bool
+	var strictErr error
+	var strictWG sync.WaitGroup
 	if !strict {
-		v, cerr := srcRepo.ConfigBool(ctx, "coworktree.strict")
-		if cerr != nil {
-			return Result{Mode: engine.Refused}, fmt.Errorf("coworktree.strict: %w", cerr)
-		}
-		if v {
-			strict = true
-		}
+		strictWG.Add(1)
+		go func() {
+			defer strictWG.Done()
+			strictVal, strictErr = srcRepo.ConfigBool(ctx, "coworktree.strict")
+		}()
 	}
+	var branchList []string
+	var branchErr error
+	var branchWG sync.WaitGroup
+	branchWG.Add(1)
+	go func() {
+		defer branchWG.Done()
+		branchList, branchErr = srcRepo.Branches(ctx)
+	}()
 	rels, qerr := qualifyFn(ctx, srcRepo, srcRoot)
 	if qerr != nil {
 		fmt.Fprintf(logw, "coworktree: qualify: %v\n", qerr)
 		rels = nil
 	}
 	blockedFiles, blockedDirs, preflightWarnings, _ := policy.Blocked(srcRoot, rels)
+	strictWG.Wait()
+	if strictErr != nil {
+		return Result{Mode: engine.Refused}, fmt.Errorf("coworktree.strict: %w", strictErr)
+	}
+	if strictVal {
+		strict = true
+	}
 	eng := engine.New()
 	probeErr := probeDestination(eng, dstAbs)
 	if strict && probeErr != nil {
@@ -277,23 +324,26 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 		fmt.Fprintf(logw, "coworktree: preflight: %s\n", warning)
 	}
 	before := freeBytes(dstAbs)
+	branchWG.Wait()
 	beforeBranches := make(map[string]bool)
 	branchesKnown := false
-	if list, err := srcRepo.Branches(ctx); err == nil {
+	if branchErr == nil {
 		branchesKnown = true
-		for _, branch := range list {
+		for _, branch := range branchList {
 			beforeBranches[branch] = true
 		}
 	}
-	commit := req.Commit
-	if commit == "" {
-		commit = "HEAD"
-	}
 	dstExisted := false
-	if _, err := os.Stat(dstAbs); err == nil {
+	dstEmptyDir := false
+	var dstPerm os.FileMode
+	if info, err := os.Lstat(dstAbs); err == nil {
 		dstExisted = true
+		if info.IsDir() {
+			dstEmptyDir = true
+			dstPerm = info.Mode().Perm()
+		}
 	}
-	addErr := worktreeAddFn(ctx, srcRepo, dstAbs, commit,
+	addErr := worktreeAddFn(ctx, srcRepo, dstAbs, req.Commit,
 		req.Branch, req.BranchForce, req.Detach, req.Force)
 	if addErr != nil {
 		cctx, cancel := freshCtx(ctx)
@@ -304,8 +354,8 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 				_ = srcRepo.WorktreePrune(cctx)
 			}
 		}
-		if req.Branch != "" && branchesKnown && !beforeBranches[req.Branch] {
-			_ = srcRepo.BranchDelete(cctx, req.Branch)
+		for _, branch := range newBranches(cctx, srcRepo, beforeBranches, branchesKnown) {
+			_ = srcRepo.BranchDelete(cctx, branch)
 		}
 		if !dstExisted {
 			if _, serr := os.Lstat(dstAbs); serr == nil && !isRegisteredWorktree(cctx, srcRepo, dstAbs) {
@@ -322,6 +372,9 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 		created := newBranches(cctx, srcRepo, beforeBranches, branchesKnown)
 		cancel()
 		cleanup(ctx, srcRepo, dstAbs, created, true)
+		if dstEmptyDir {
+			_ = os.MkdirAll(dstAbs, dstPerm)
+		}
 		return Result{Mode: engine.Refused}, err
 	}
 	if err := dstRepo.ReadTree(ctx); err != nil {
@@ -343,26 +396,35 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 	for _, rel := range rels {
 		qualifiedSet[rel] = true
 	}
-	fastIndex := resolveFastIndex(ctx, srcRepo, req, logw)
+	var resolvedFast, convRewrites bool
+	var cfgWG sync.WaitGroup
+	cfgWG.Add(2)
+	go func() {
+		defer cfgWG.Done()
+		resolvedFast = resolveFastIndex(ctx, srcRepo, req, logw)
+	}()
+	go func() {
+		defer cfgWG.Done()
+		convRewrites = conversionRewrites(ctx, srcRepo)
+	}()
+	cfgWG.Wait()
+	fastIndex := resolvedFast
 	if runtime.GOOS == "windows" {
 		fastIndex = false
 	}
 	if cerr != nil {
 		fastIndex = false
 	}
-	if fastIndex {
-		if conversionRewrites(ctx, srcRepo) {
-			fastIndex = false
-		}
+	if fastIndex && convRewrites {
+		fastIndex = false
 	}
 	refreshed := false
 	fastUsed := false
 	var mismatched []string
 	if fastIndex {
-		if err := dstRepo.PatchIndexStat(ctx, dstAbs, qualifiedSet); err != nil {
+		mm, err := dstRepo.PatchAndVerifyIndex(ctx, dstAbs, qualifiedSet)
+		if err != nil {
 			fmt.Fprintf(logw, "coworktree: fast index: %v\n", err)
-		} else if mm, verr := dstRepo.VerifyIndexHashes(ctx, dstAbs, qualifiedSet); verr != nil {
-			fmt.Fprintf(logw, "coworktree: fast index verify: %v\n", verr)
 		} else if len(mm) != 0 {
 			mismatched = mm
 			fmt.Fprintf(logw, "coworktree: fast index verify: %d entries differ\n", len(mm))
@@ -379,7 +441,7 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 	for _, rel := range mismatched {
 		_ = os.Remove(filepath.Join(dstAbs, filepath.FromSlash(rel)))
 	}
-	if err := dstRepo.ResetHard(ctx); err != nil {
+	if err := resetHardFn(ctx, dstRepo); err != nil {
 		return fatal(fmt.Errorf("reset: %w", err))
 	}
 	payloadRes, perr := payload.Place(ctx, srcRepo, payload.Options{SourceRoot: srcRoot, DestRoot: dstAbs, Strict: strict, Log: logw})

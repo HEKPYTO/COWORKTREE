@@ -6,6 +6,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
+	"sort"
+	"strings"
+	"sync"
 	"time"
 )
 
@@ -38,7 +42,6 @@ type Stats struct {
 
 type Engine interface {
 	Probe(dst string) error
-	CloneFile(src, dst string, perm fs.FileMode) error
 	CloneDirQualified(srcRoot, dstRoot string, rels []string) (Stats, error)
 }
 
@@ -147,58 +150,158 @@ func cloneQualified(e Engine, srcRoot, dstRoot string, rels []string) (Stats, er
 	}
 	probeErr := e.Probe(dstRoot)
 	stats := Stats{Mode: FullCopy}
-	groups := make(map[string]string)
-	fallbacks := 0
-	var firstErr error
-	record := func(err error) {
-		if firstErr == nil {
-			firstErr = err
-		}
+	type job struct {
+		src, dst string
+		size     int64
+		perm     fs.FileMode
+		relIdx   int
+		group    string
+		leader   int
 	}
-	for _, rel := range rels {
+	var jobs []job
+	preErr := make([]error, len(rels))
+	dirs := map[string]bool{}
+	leaders := map[string]int{}
+	for relIdx, rel := range rels {
 		src := filepath.Join(srcRoot, rel)
 		info, err := os.Lstat(src)
 		if err != nil {
-			record(err)
+			preErr[relIdx] = err
 			continue
 		}
 		if !info.Mode().IsRegular() {
 			continue
 		}
 		dst := filepath.Join(dstRoot, rel)
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			record(err)
-			continue
-		}
-		pendingID := ""
+		dirs[filepath.Dir(dst)] = true
+		j := job{src: src, dst: dst, size: info.Size(), perm: info.Mode(), relIdx: relIdx, leader: -1}
 		if id, links, ok := ops.hardlinkID(src, info); ok && links > 1 {
-			if first, exists := groups[id]; exists {
-				if err := os.Link(first, dst); err == nil {
-					stats.Files++
-					stats.Bytes += info.Size()
-					continue
-				} else {
-					record(err)
-				}
+			j.group = id
+			if leader, exists := leaders[id]; exists {
+				j.leader = leader
 			} else {
-				pendingID = id
+				j.leader = len(jobs)
+				leaders[id] = j.leader
 			}
 		}
-		mode, err := ops.cloneFileMode(src, dst, info.Mode())
+		jobs = append(jobs, j)
+	}
+	dirList := make([]string, 0, len(dirs))
+	for dir := range dirs {
+		dirList = append(dirList, dir)
+	}
+	sort.Slice(dirList, func(i, j int) bool {
+		di, dj := strings.Count(dirList[i], string(filepath.Separator)), strings.Count(dirList[j], string(filepath.Separator))
+		if di != dj {
+			return dj-di > 0
+		}
+		return strings.Compare(dirList[i], dirList[j]) == -1
+	})
+	for _, dir := range dirList {
+		_ = os.MkdirAll(dir, 0o755)
+	}
+	type result struct {
+		ok       bool
+		fallback bool
+		err      error
+	}
+	results := make([]result, len(jobs))
+	leaderOK := make([]bool, len(jobs))
+	workers := runtime.NumCPU()
+	if workers > 8 {
+		workers = 8
+	}
+	if workers > len(jobs) {
+		workers = len(jobs)
+	}
+	if workers == 0 {
+		workers = 1
+	}
+	runPhase := func(indices []int, work func(i int)) {
+		if len(indices) == 0 {
+			return
+		}
+		var mu sync.Mutex
+		next := 0
+		var wg sync.WaitGroup
+		for range workers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for {
+					mu.Lock()
+					if next > len(indices)-1 {
+						mu.Unlock()
+						return
+					}
+					idx := indices[next]
+					next++
+					mu.Unlock()
+					work(idx)
+				}
+			}()
+		}
+		wg.Wait()
+	}
+	var first, rest []int
+	for i, j := range jobs {
+		if j.group == "" || j.leader == i {
+			first = append(first, i)
+		} else {
+			rest = append(rest, i)
+		}
+	}
+	cloneOne := func(i int) {
+		j := jobs[i]
+		mode, err := ops.cloneFileMode(j.src, j.dst, j.perm)
 		if err != nil {
-			record(err)
-			continue
+			results[i].err = err
+			return
 		}
-		if pendingID != "" {
-			groups[pendingID] = dst
-		}
+		results[i].ok = true
 		if mode == FullCopy {
+			results[i].fallback = true
+		}
+	}
+	runPhase(first, func(i int) {
+		cloneOne(i)
+		if jobs[i].group != "" {
+			leaderOK[i] = results[i].ok
+		}
+	})
+	runPhase(rest, func(i int) {
+		j := jobs[i]
+		if leaderOK[j.leader] {
+			if err := os.Link(jobs[j.leader].dst, j.dst); err == nil {
+				results[i].ok = true
+				return
+			} else {
+				results[i].err = err
+			}
+		}
+		cloneOne(i)
+	})
+	fallbacks := 0
+	for i, j := range jobs {
+		if results[i].err != nil {
+			preErr[j.relIdx] = results[i].err
+		}
+		if results[i].ok {
+			stats.Files++
+			stats.Bytes += j.size
+		}
+		if results[i].fallback {
 			fallbacks++
 		}
-		stats.Files++
-		stats.Bytes += info.Size()
 	}
-	if stats.Files > 0 && probeErr == nil && fallbacks == 0 {
+	var firstErr error
+	for _, err := range preErr {
+		if err != nil {
+			firstErr = err
+			break
+		}
+	}
+	if stats.Files > 0 && probeErr == nil && fallbacks == 0 && firstErr == nil {
 		stats.Mode = Reflinked
 	} else {
 		stats.Mode = FullCopy

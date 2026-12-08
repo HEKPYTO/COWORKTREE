@@ -34,7 +34,7 @@ complete -F _git_coworktree git-coworktree
 `
 
 const zshCompletion = `#compdef git-coworktree
-_git_coworktree() {
+_git-coworktree() {
     local offset=0
     if [[ $words[1] == git && $words[2] == coworktree ]]; then
         offset=1
@@ -60,7 +60,7 @@ _git_coworktree() {
             ;;
     esac
 }
-_git_coworktree "$@"
+_git-coworktree "$@"
 `
 
 const fishCompletion = `complete -c git-coworktree -f

@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -31,7 +30,7 @@ func TestCloneFileContentModeTimeIsolation(t *testing.T) {
 	mtime := time.Date(2024, 3, 4, 5, 6, 7, 0, time.UTC)
 	writeSrc(t, src, "hello\n", 0o640, mtime)
 	dst := filepath.Join(dir, "dst.txt")
-	if err := New().CloneFile(src, dst, 0o640); err != nil {
+	if _, err := CloneFileMode(New(), src, dst, 0o640); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(dst)
@@ -68,7 +67,7 @@ func TestCloneFileEmpty(t *testing.T) {
 	src := filepath.Join(dir, "empty")
 	writeSrc(t, src, "", 0o644, time.Now())
 	dst := filepath.Join(dir, "dst")
-	if err := New().CloneFile(src, dst, 0o644); err != nil {
+	if _, err := CloneFileMode(New(), src, dst, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	info, err := os.Stat(dst)
@@ -150,6 +149,9 @@ func TestCloneDirQualifiedHardlinkFirstCloneFails(t *testing.T) {
 	if stats.Files != 1 {
 		t.Fatalf("files = %d want 1 (only b.txt cloned fresh)", stats.Files)
 	}
+	if stats.Mode != FullCopy {
+		t.Fatalf("mode = %v want full copy after partial clone error", stats.Mode)
+	}
 	data, err := os.ReadFile(filepath.Join(dstRoot, "b.txt"))
 	if err != nil {
 		t.Fatal(err)
@@ -162,8 +164,6 @@ func TestCloneDirQualifiedHardlinkFirstCloneFails(t *testing.T) {
 type bareEngine struct{}
 
 func (bareEngine) Probe(dst string) error { return nil }
-
-func (bareEngine) CloneFile(src, dst string, perm fs.FileMode) error { return nil }
 
 func (bareEngine) CloneDirQualified(srcRoot, dstRoot string, rels []string) (Stats, error) {
 	return Stats{}, nil

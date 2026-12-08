@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"coworktree/internal/engine"
 	"coworktree/internal/gitx"
@@ -45,14 +46,24 @@ func lsFilesZ(ctx context.Context, repo gitx.Repo, args ...string) ([]string, er
 }
 
 func selectedPaths(ctx context.Context, repo gitx.Repo, sourceRoot string) ([]string, error) {
-	ignored, err := lsFilesZ(ctx, repo, "ls-files", "-o", "-i", "--exclude-standard", "-z")
-	if err != nil {
-		return nil, err
-	}
 	includeFile := filepath.Join(sourceRoot, ".worktreeinclude")
-	included, err := lsFilesZ(ctx, repo, "ls-files", "-o", "-i", "--exclude-from="+includeFile, "-z")
-	if err != nil {
-		return nil, err
+	var ignored, included []string
+	errs := make([]error, 2)
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		ignored, errs[0] = lsFilesZ(ctx, repo, "ls-files", "-o", "-i", "--exclude-standard", "-z")
+	}()
+	go func() {
+		defer wg.Done()
+		included, errs[1] = lsFilesZ(ctx, repo, "ls-files", "-o", "-i", "--exclude-from="+includeFile, "-z")
+	}()
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			return nil, err
+		}
 	}
 	includedSet := make(map[string]bool, len(included))
 	for _, p := range included {
@@ -263,7 +274,16 @@ func updateGroups(groups map[string]string, stagedTop string, destTop string) {
 	}
 }
 
-func entryRootFor(destRoot string, rel string) (string, bool, bool) {
+type destKind uint8
+
+const (
+	destMissing destKind = iota
+	destDir
+	destSymlink
+	destOther
+)
+
+func entryRootFor(destRoot string, rel string, cache map[string]destKind) (string, bool, bool) {
 	parts := strings.Split(rel, "/")
 	cur := destRoot
 	prefix := ""
@@ -275,20 +295,35 @@ func entryRootFor(destRoot string, rel string) (string, bool, bool) {
 		} else {
 			prefix = prefix + "/" + part
 		}
-		info, err := os.Lstat(cur)
-		if err != nil {
-			if os.IsNotExist(err) {
-				return prefix, true, false
+		kind, hit := cache[prefix]
+		if !hit {
+			info, err := os.Lstat(cur)
+			switch {
+			case err != nil && os.IsNotExist(err):
+				kind = destMissing
+			case err != nil:
+				kind = destOther
+			case info.Mode()&fs.ModeSymlink != 0:
+				kind = destSymlink
+			case info.IsDir():
+				kind = destDir
+			default:
+				kind = destOther
 			}
-			return "", false, false
+			if cache != nil {
+				cache[prefix] = kind
+			}
+		}
+		if kind == destMissing {
+			return prefix, true, false
 		}
 		if i == last {
 			return "", false, false
 		}
-		if info.Mode()&fs.ModeSymlink != 0 {
+		if kind == destSymlink {
 			return "", false, true
 		}
-		if !info.IsDir() {
+		if kind != destDir {
 			return "", false, false
 		}
 	}
@@ -333,9 +368,10 @@ func Place(ctx context.Context, repo gitx.Repo, opts Options) (Result, error) {
 		return res, nil
 	}
 	byEntry := map[string][]string{}
+	destCache := map[string]destKind{}
 	var entries []string
 	for _, rel := range selected {
-		entry, ok, blocked := entryRootFor(opts.DestRoot, rel)
+		entry, ok, blocked := entryRootFor(opts.DestRoot, rel, destCache)
 		if blocked {
 			fmt.Fprintf(log, "coworktree: payload: %s under destination symlink, skipping\n", rel)
 			res.Skipped++
@@ -461,7 +497,7 @@ func qualifyDirClone(ctx context.Context, eng engine.Engine, sourceRoot, top str
 	for _, rel := range rels {
 		expected[rel] = true
 	}
-	seen := make(map[string]bool, len(rels))
+	matched := 0
 	dirs := map[string]bool{}
 	hard := map[string][]string{}
 	files := 0
@@ -474,11 +510,10 @@ func qualifyDirClone(ctx context.Context, eng engine.Engine, sourceRoot, top str
 		if cerr := ctx.Err(); cerr != nil {
 			return cerr
 		}
-		rel, rerr := filepath.Rel(sourceRoot, path)
-		if rerr != nil {
+		if !strings.HasPrefix(path, srcTop) {
 			return errDirCloneDisqualified
 		}
-		slash := filepath.ToSlash(rel)
+		slash := top + filepath.ToSlash(strings.TrimPrefix(path, srcTop))
 		if d.IsDir() {
 			dirs[slash] = true
 			return nil
@@ -490,7 +525,7 @@ func qualifyDirClone(ctx context.Context, eng engine.Engine, sourceRoot, top str
 		if ierr != nil {
 			return errDirCloneDisqualified
 		}
-		seen[slash] = true
+		matched++
 		if info.Mode().IsRegular() {
 			files++
 			total += info.Size()
@@ -515,11 +550,11 @@ func qualifyDirClone(ctx context.Context, eng engine.Engine, sourceRoot, top str
 		}
 		return false, 0, 0, nil, walkErr
 	}
-	if len(seen) != len(expected) {
+	if matched != len(expected) {
 		return false, 0, 0, nil, nil
 	}
 	parents := map[string]bool{top: true}
-	for rel := range seen {
+	for rel := range expected {
 		dir := rel
 		for {
 			i := strings.LastIndex(dir, "/")
@@ -603,15 +638,10 @@ func verifyStagedTree(stagedTop, top string, rels []string) bool {
 		if err != nil {
 			return errDirCloneDisqualified
 		}
-		rel, rerr := filepath.Rel(stagedTop, path)
-		if rerr != nil {
+		if !strings.HasPrefix(path, stagedTop) {
 			return errDirCloneDisqualified
 		}
-		slash := filepath.ToSlash(rel)
-		full := top
-		if slash != "." {
-			full = top + "/" + slash
-		}
+		full := top + filepath.ToSlash(strings.TrimPrefix(path, stagedTop))
 		if d.IsDir() {
 			if !expectedDirs[full] {
 				return errDirCloneDisqualified
@@ -619,14 +649,9 @@ func verifyStagedTree(stagedTop, top string, rels []string) bool {
 			seenDirs++
 			return nil
 		}
-		info, ierr := d.Info()
-		if ierr != nil {
+		typ := d.Type()
+		if typ&fs.ModeSymlink == 0 && !typ.IsRegular() {
 			return errDirCloneDisqualified
-		}
-		if !info.Mode().IsRegular() {
-			if info.Mode()&fs.ModeSymlink == 0 {
-				return errDirCloneDisqualified
-			}
 		}
 		if !expectedFiles[full] {
 			return errDirCloneDisqualified

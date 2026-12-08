@@ -215,6 +215,34 @@ func TestAddHookFailureWithoutBranchCleansPathBranch(t *testing.T) {
 	}
 }
 
+func TestAddWithoutBranchCreatesPathBranch(t *testing.T) {
+	repo := makeRepo(t)
+	dst := filepath.Join(t.TempDir(), "plainwt")
+	if _, err := Add(context.Background(), repo, Request{Path: dst}); err != nil {
+		t.Fatal(err)
+	}
+	head := strings.TrimSpace(runGit(t, dst, "symbolic-ref", "--short", "HEAD"))
+	if head != "plainwt" {
+		t.Fatalf("HEAD branch = %q want path branch plainwt", head)
+	}
+}
+
+func TestAddDetachWithoutBranchStaysDetached(t *testing.T) {
+	repo := makeRepo(t)
+	dst := filepath.Join(t.TempDir(), "detachwt")
+	if _, err := Add(context.Background(), repo, Request{Path: dst, Detach: true}); err != nil {
+		t.Fatal(err)
+	}
+	c := exec.Command("git", "-C", dst, "symbolic-ref", "--short", "HEAD")
+	if out, err := c.CombinedOutput(); err == nil {
+		t.Fatalf("detached HEAD must not resolve to a branch, got %q", out)
+	}
+	out := runGit(t, repo, "branch", "--list", "detachwt")
+	if strings.TrimSpace(out) != "" {
+		t.Fatalf("--detach created path branch: %q", out)
+	}
+}
+
 func TestCleanupWithCanceledContext(t *testing.T) {
 	repo := makeRepo(t)
 	dst := filepath.Join(t.TempDir(), "wt-cancel")
@@ -816,5 +844,149 @@ func TestAddFastIndexSkipsConversionConfig(t *testing.T) {
 		if !strings.Contains(string(data), "tracked") {
 			t.Fatalf("tracked content wrong with %s=%s: %q", tc.key, tc.val, data)
 		}
+	}
+}
+
+func makeCleanRepo(t *testing.T) string {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	dir := t.TempDir()
+	runGit(t, dir, "init", "-q")
+	runGit(t, dir, "config", "user.email", "test@example.invalid")
+	runGit(t, dir, "config", "user.name", "Test")
+	runGit(t, dir, "config", "core.autocrlf", "false")
+	writeFile(t, filepath.Join(dir, "tracked.txt"), "tracked\n")
+	writeFile(t, filepath.Join(dir, "sub", "inner.txt"), "inner\n")
+	writeFile(t, filepath.Join(dir, "exec.sh"), "#!/bin/sh\necho hi\n")
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(filepath.Join(dir, "exec.sh"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runGit(t, dir, "add", "-A")
+	runGit(t, dir, "commit", "-q", "-m", "init")
+	return dir
+}
+
+func countResets(t *testing.T) *int {
+	t.Helper()
+	resets := new(int)
+	orig := resetHardFn
+	resetHardFn = func(ctx context.Context, repo gitx.Repo) error {
+		n := *resets + 1
+		*resets = n
+		return orig(ctx, repo)
+	}
+	t.Cleanup(func() { resetHardFn = orig })
+	return resets
+}
+
+func TestAddResetRunsWhenAllCovered(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fast index unsupported on windows")
+	}
+	repo := makeCleanRepo(t)
+	resets := countResets(t)
+	dst := filepath.Join(t.TempDir(), "wt")
+	res, err := Add(context.Background(), repo, Request{Path: dst, Branch: "allcoveredbr"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.fastIndexed {
+		t.Fatal("fast index path did not execute")
+	}
+	if *resets != 1 {
+		t.Fatalf("reset ran %d times, want 1 even when every entry is covered", *resets)
+	}
+	status := runGit(t, dst, "status", "--porcelain")
+	if strings.TrimSpace(status) != "" {
+		t.Fatalf("status not clean: %q", status)
+	}
+	info, err := os.Stat(filepath.Join(dst, "tracked.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm()&0o111 != 0 {
+		t.Fatalf("tracked.txt mode = %v, want no exec bits", info.Mode().Perm())
+	}
+	info, err = os.Stat(filepath.Join(dst, "exec.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm()&0o111 == 0 {
+		t.Fatalf("exec.sh mode = %v, want exec bits", info.Mode().Perm())
+	}
+}
+
+func TestAddResetRunsOnModeMismatch(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fast index unsupported on windows")
+	}
+	repo := makeCleanRepo(t)
+	oid1 := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
+	if err := os.Chmod(filepath.Join(repo, "tracked.txt"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repo, "add", "tracked.txt")
+	runGit(t, repo, "commit", "-q", "-m", "mode only")
+	resets := countResets(t)
+	dst := filepath.Join(t.TempDir(), "wt")
+	res, err := Add(context.Background(), repo, Request{Path: dst, Branch: "modebr", Commit: oid1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.fastIndexed {
+		t.Fatal("fast index path did not execute")
+	}
+	if *resets != 1 {
+		t.Fatalf("reset ran %d times, want 1 on mode mismatch", *resets)
+	}
+	info, err := os.Stat(filepath.Join(dst, "tracked.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm()&0o111 != 0 {
+		t.Fatalf("tracked.txt mode = %v, want reset to clear exec bits", info.Mode().Perm())
+	}
+	head := strings.TrimSpace(runGit(t, dst, "rev-parse", "HEAD"))
+	if head != oid1 {
+		t.Fatalf("dest HEAD = %q, want %q", head, oid1)
+	}
+}
+
+func TestAddExplicitCommit(t *testing.T) {
+	repo := makeCleanRepo(t)
+	writeFile(t, filepath.Join(repo, "tracked.txt"), "v2\n")
+	runGit(t, repo, "add", "-A")
+	runGit(t, repo, "commit", "-q", "-m", "v2")
+	oid1 := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD~1"))
+	dst := filepath.Join(t.TempDir(), "wt")
+	if _, err := Add(context.Background(), repo, Request{Path: dst, Commit: oid1}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(dst, "tracked.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "tracked\n" {
+		t.Fatalf("tracked at explicit commit = %q, want first-commit content", string(data))
+	}
+	head := strings.TrimSpace(runGit(t, dst, "rev-parse", "HEAD"))
+	if head != oid1 {
+		t.Fatalf("dest HEAD = %q, want explicit commit %q", head, oid1)
+	}
+}
+
+func TestResultSummaryAndDiskUsed(t *testing.T) {
+	res := Result{Mode: engine.FullCopy, Files: 2, PayloadFiles: 3, Apparent: 40, PayloadApparent: 50, DiskBefore: 1000, DiskAfter: 250}
+	want := "(full copy) files=2 payload_files=3 apparent=40B payload_apparent=50B disk=750B\n"
+	if got := res.Summary(); got != want {
+		t.Fatalf("Summary() = %q want %q", got, want)
+	}
+	grown := Result{Mode: engine.Refused, DiskBefore: 10, DiskAfter: 20}
+	if got := grown.DiskUsed(); got != 0 {
+		t.Fatalf("DiskUsed() = %d want 0 when free space grows", got)
 	}
 }

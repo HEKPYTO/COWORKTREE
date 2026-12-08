@@ -81,7 +81,7 @@ func indexVersionOf(t *testing.T, repo Repo) uint32 {
 	}
 	return binary.BigEndian.Uint32(data[4:8])
 }
-func TestPatchIndexStatCleanStatus(t *testing.T) {
+func TestPatchAndVerifyIndexCleanStatus(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("stat patch unsupported on windows")
 	}
@@ -93,7 +93,7 @@ func TestPatchIndexStatCleanStatus(t *testing.T) {
 	copyInto(t, src, dst, "tracked.txt")
 	copyInto(t, src, dst, "sub/inner.txt")
 	qualified := map[string]bool{"tracked.txt": true, "sub/inner.txt": true}
-	if err := dstRepo.PatchIndexStat(ctx, dst, qualified); err != nil {
+	if _, err := dstRepo.PatchAndVerifyIndex(ctx, dst, qualified); err != nil {
 		t.Fatal(err)
 	}
 	status := gitStatus(t, dst)
@@ -116,7 +116,7 @@ func TestPatchIndexStatCleanStatus(t *testing.T) {
 		t.Fatalf("status after reset not clean: %q", status)
 	}
 }
-func TestPatchIndexStatCorruptTrailer(t *testing.T) {
+func TestPatchAndVerifyIndexCorruptTrailer(t *testing.T) {
 	ctx := context.Background()
 	src, dst, dstRepo := makePatchFixture(t)
 	copyInto(t, src, dst, "tracked.txt")
@@ -133,7 +133,7 @@ func TestPatchIndexStatCorruptTrailer(t *testing.T) {
 		t.Fatal(err)
 	}
 	qualified := map[string]bool{"tracked.txt": true}
-	if err := dstRepo.PatchIndexStat(ctx, dst, qualified); err == nil {
+	if _, err := dstRepo.PatchAndVerifyIndex(ctx, dst, qualified); err == nil {
 		t.Fatal("corrupt trailer must fail patch")
 	}
 }
@@ -154,7 +154,7 @@ func TestPatchLeavesUnqualifiedEntryUntouched(t *testing.T) {
 		t.Fatal(err)
 	}
 	qualified := map[string]bool{"tracked.txt": true}
-	if err := dstRepo.PatchIndexStat(ctx, dst, qualified); err != nil {
+	if _, err := dstRepo.PatchAndVerifyIndex(ctx, dst, qualified); err != nil {
 		t.Fatal(err)
 	}
 	after, err := os.ReadFile(path)
@@ -174,7 +174,7 @@ func TestPatchLeavesUnqualifiedEntryUntouched(t *testing.T) {
 		t.Fatalf("unqualified other.txt must remain deleted: %q", status)
 	}
 }
-func TestPatchIndexStatRejectsV4(t *testing.T) {
+func TestPatchAndVerifyIndexRejectsV4(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("stat patch unsupported on windows")
 	}
@@ -186,12 +186,12 @@ func TestPatchIndexStatRejectsV4(t *testing.T) {
 		t.Skipf("git wrote version %d not 4", v)
 	}
 	qualified := map[string]bool{"tracked.txt": true}
-	if err := dstRepo.PatchIndexStat(ctx, dst, qualified); err == nil {
+	if _, err := dstRepo.PatchAndVerifyIndex(ctx, dst, qualified); err == nil {
 		t.Fatal("v4 index must fail patch")
 	}
 }
 
-func TestPatchIndexStatRejectsSHA256(t *testing.T) {
+func TestPatchAndVerifyIndexRejectsSHA256(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not on PATH")
 	}
@@ -224,12 +224,12 @@ func TestPatchIndexStatRejectsSHA256(t *testing.T) {
 		t.Fatalf("object format = %q want sha256", format)
 	}
 	qualified := map[string]bool{"tracked.txt": true}
-	if err := dstRepo.PatchIndexStat(ctx, dst, qualified); err == nil {
+	if _, err := dstRepo.PatchAndVerifyIndex(ctx, dst, qualified); err == nil {
 		t.Fatal("sha256 repo must fail patch")
 	}
 }
 
-func TestPatchIndexStatMissingIndex(t *testing.T) {
+func TestPatchAndVerifyIndexMissingIndex(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not on PATH")
 	}
@@ -247,7 +247,7 @@ func TestPatchIndexStatMissingIndex(t *testing.T) {
 	runGit(t, dir, "worktree", "add", "--no-checkout", "--detach", dst, "HEAD")
 	dstRepo := New(dst)
 	qualified := map[string]bool{"tracked.txt": true}
-	if err := dstRepo.PatchIndexStat(ctx, dst, qualified); err == nil {
+	if _, err := dstRepo.PatchAndVerifyIndex(ctx, dst, qualified); err == nil {
 		t.Fatal("missing index must fail patch")
 	}
 }
@@ -325,7 +325,7 @@ func TestPatchMutatesStatFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	qualified := map[string]bool{"tracked.txt": true}
-	if err := dstRepo.PatchIndexStat(ctx, dst, qualified); err != nil {
+	if _, err := dstRepo.PatchAndVerifyIndex(ctx, dst, qualified); err != nil {
 		t.Fatal(err)
 	}
 	after, err := os.ReadFile(path)
@@ -358,7 +358,7 @@ func TestPatchMutatesStatFields(t *testing.T) {
 		t.Fatalf("ino field unchanged by patch: %d", inoField)
 	}
 }
-func TestVerifyIndexHashesWrongBytes(t *testing.T) {
+func TestPatchAndVerifyIndexWrongBytes(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("stat patch unsupported on windows")
 	}
@@ -372,23 +372,20 @@ func TestVerifyIndexHashesWrongBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	qualified := map[string]bool{"tracked.txt": true}
-	if err := dstRepo.PatchIndexStat(ctx, dst, qualified); err != nil {
-		t.Fatal(err)
-	}
-	status := gitStatus(t, dst)
-	if strings.Contains(status, "tracked.txt") {
-		t.Fatalf("patched wrong bytes must fool status for this regression guard: %q", status)
-	}
-	mismatched, err := dstRepo.VerifyIndexHashes(ctx, dst, qualified)
+	mismatched, err := dstRepo.PatchAndVerifyIndex(ctx, dst, qualified)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(mismatched) != 1 || mismatched[0] != "tracked.txt" {
 		t.Fatalf("mismatched = %v want [tracked.txt]", mismatched)
 	}
+	status := gitStatus(t, dst)
+	if strings.Contains(status, "tracked.txt") {
+		t.Fatalf("patched wrong bytes must fool status for this regression guard: %q", status)
+	}
 }
 
-func TestVerifyIndexHashesCleanAndMissing(t *testing.T) {
+func TestPatchAndVerifyIndexCleanAndMissing(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("stat patch unsupported on windows")
 	}
@@ -396,10 +393,7 @@ func TestVerifyIndexHashesCleanAndMissing(t *testing.T) {
 	src, dst, dstRepo := makePatchFixture(t)
 	copyInto(t, src, dst, "tracked.txt")
 	qualified := map[string]bool{"tracked.txt": true, "sub/inner.txt": true}
-	if err := dstRepo.PatchIndexStat(ctx, dst, qualified); err != nil {
-		t.Fatal(err)
-	}
-	mismatched, err := dstRepo.VerifyIndexHashes(ctx, dst, qualified)
+	mismatched, err := dstRepo.PatchAndVerifyIndex(ctx, dst, qualified)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -407,10 +401,7 @@ func TestVerifyIndexHashesCleanAndMissing(t *testing.T) {
 		t.Fatalf("mismatched = %v want [sub/inner.txt]", mismatched)
 	}
 	copyInto(t, src, dst, "sub/inner.txt")
-	if err := dstRepo.PatchIndexStat(ctx, dst, qualified); err != nil {
-		t.Fatal(err)
-	}
-	mismatched, err = dstRepo.VerifyIndexHashes(ctx, dst, qualified)
+	mismatched, err = dstRepo.PatchAndVerifyIndex(ctx, dst, qualified)
 	if err != nil {
 		t.Fatal(err)
 	}

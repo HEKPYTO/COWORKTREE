@@ -56,6 +56,9 @@ func (r Repo) ResetHard(ctx context.Context) error {
 }
 
 func (r Repo) HeadOID(ctx context.Context) (string, error) {
+	if oid, ok := r.headOIDFromFS(); ok {
+		return oid, nil
+	}
 	out, err := r.Output(ctx, "rev-parse", "HEAD")
 	if err != nil {
 		return "", err
@@ -82,10 +85,10 @@ func (r Repo) WorktreeAddNoCheckoutLocked(
 	if force {
 		args = append(args, "-f")
 	}
-	if commit == "" {
-		commit = "HEAD"
+	args = append(args, "--", path)
+	if commit != "" {
+		args = append(args, commit)
 	}
-	args = append(args, "--", path, commit)
 	return r.Run(ctx, args...)
 }
 
@@ -99,11 +102,6 @@ func (r Repo) WorktreeRemove(ctx context.Context, path string) error {
 
 func (r Repo) BranchDelete(ctx context.Context, branch string) error {
 	return r.Run(ctx, "branch", "-D", branch)
-}
-
-func (r Repo) BranchExists(ctx context.Context, branch string) bool {
-	_, err := r.Output(ctx, "rev-parse", "--verify", "-q", "refs/heads/"+branch)
-	return err == nil
 }
 
 func (r Repo) HookPostCheckout(ctx context.Context, zeroOID, headOID string) error {

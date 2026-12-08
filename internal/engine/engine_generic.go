@@ -17,11 +17,6 @@ func (genericEngine) Probe(dst string) error {
 	return errors.New("reflink unsupported on this platform")
 }
 
-func (e genericEngine) CloneFile(src, dst string, perm fs.FileMode) error {
-	_, err := e.cloneFileMode(src, dst, perm)
-	return err
-}
-
 func (e genericEngine) CloneDirQualified(srcRoot, dstRoot string, rels []string) (Stats, error) {
 	return cloneQualified(e, srcRoot, dstRoot, rels)
 }

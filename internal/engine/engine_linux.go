@@ -41,11 +41,6 @@ func (linuxEngine) Probe(dst string) error {
 	return unix.IoctlFileClone(int(df.Fd()), int(sf.Fd()))
 }
 
-func (e linuxEngine) CloneFile(src, dst string, perm fs.FileMode) error {
-	_, err := e.cloneFileMode(src, dst, perm)
-	return err
-}
-
 func (e linuxEngine) CloneDirQualified(srcRoot, dstRoot string, rels []string) (Stats, error) {
 	return cloneQualified(e, srcRoot, dstRoot, rels)
 }

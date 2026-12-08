@@ -1,0 +1,44 @@
+//go:build !windows
+
+package main
+
+import (
+	"os/exec"
+	"runtime"
+	"syscall"
+	"time"
+)
+
+type measuredRun struct {
+	Seconds      time.Duration
+	PeakRSSBytes int64
+	PeakRSSRaw   int64
+	PeakRSSUnit  string
+	Err          error
+}
+
+func rssUnit() string {
+	if runtime.GOOS == "linux" {
+		return "KiB"
+	}
+	return "bytes"
+}
+
+func rssMethodText() string {
+	return "one measured add per side; child ru_maxrss via ProcessState.SysUsage().(*syscall.Rusage) after cmd.Run; raw unit " + rssUnit() + " on " + runtime.GOOS + " (darwin bytes, linux KiB), converted to bytes, raw recorded"
+}
+
+func runMeasured(dir, name string, args ...string) measuredRun {
+	cmd := exec.Command(name, args...)
+	cmd.Dir = dir
+	start := time.Now()
+	err := cmd.Run()
+	m := measuredRun{Seconds: time.Since(start), PeakRSSUnit: rssUnit(), Err: err}
+	if cmd.ProcessState != nil {
+		if ru, ok := cmd.ProcessState.SysUsage().(*syscall.Rusage); ok {
+			m.PeakRSSRaw = ru.Maxrss
+			m.PeakRSSBytes = maxrssToBytes(ru.Maxrss, runtime.GOOS)
+		}
+	}
+	return m
+}

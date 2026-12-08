@@ -14,8 +14,8 @@ to an honest full copy. Opt-in `list --sizes` and dry-run `prune`
 extensions report sizes and candidates without removing anything. The
 Claude `WorktreeCreate` hook adapter replaces native worktree creation
 for Claude sessions. Shell completions cover bash, zsh, and fish, and CI
-runs on macOS, Linux, and Windows. Benchmarks support a disk gain; time
-is parity at best, so no speed claim is made.
+runs on macOS, Linux, and Windows. Benchmarks make no disk or speed
+claim: disk sample ranges overlap and time is parity at best.
 
 ## Features
 
@@ -29,14 +29,17 @@ is parity at best, so no speed claim is made.
 - Payload placement: files that are both ignored by `.gitignore` and
   listed in `.worktreeinclude` are staged per entry and renamed into
   place. Existing destination entries are skipped with a notice.
+  Payload symlinks are preserved on macOS and Linux; on Windows they
+  need symlink privilege, and without it the containing top-level
+  entry is skipped with a notice.
 - Payload directory clone (macOS): a qualified payload subtree is cloned
   in one operation and its hardlink twins are relinked. Any subtree that
   does not qualify keeps the per-file path, as do Linux and Windows.
 - Venv entries are never transplanted. With `uv` on `PATH`, the venv is
   rebuilt with `uv sync` and its Python `sys.prefix` is verified.
 - `--strict` (or `coworktree.strict`) refuses before creation when the
-  destination cannot reflink or the source has immutable or
-  owner-unwritable entries. `git coworktree doctor [path]` reports the
+  destination cannot reflink or the source has immutable entries or
+  owner-unwritable directories. `git coworktree doctor [path]` reports the
   git version, source and destination filesystems, probe result, and
   strict state without creating a worktree.
 - Fast index patch is on by default (`coworktree.fastIndex`), verified
@@ -93,14 +96,14 @@ git worktree.
 
 ```sh
 git coworktree completion bash > git-coworktree.bash
-git coworktree completion zsh > _git_coworktree
+git coworktree completion zsh > _git-coworktree
 git coworktree completion fish > git-coworktree.fish
 ```
 
 Bash: install `git-coworktree.bash` as `git-coworktree` in your
-bash-completion completions directory. Zsh: install `_git_coworktree`
-(underscore) in a directory on `fpath`, so git dispatch finds
-`_git_coworktree`. Fish: install `git-coworktree.fish` in
+bash-completion completions directory. Zsh: install `_git-coworktree`
+(hyphen) in a directory on `fpath`, so git dispatch finds
+`_git-coworktree`. Fish: install `git-coworktree.fish` in
 `~/.config/fish/completions/` for direct `git-coworktree` completion.
 Fish loads that file only for the `git-coworktree` command, so the
 `git coworktree` dispatch rules in the same file also need startup
@@ -143,11 +146,12 @@ warmups, host load 4.24 to 4.44.
 | incumbent v0.1.1 | 0.353 s | 10.65 MB | 0.354 s | 17.0 ms | 1.2 MB |
 | ratio (ours/incumbent) | 1.062 | 1.042 | 0.424 | 1.025 | 0.473 |
 
-Disk is the only robust measured gain: about 53% less `df` than the
-incumbent at equal tracked plus payload work. Add wall, peak RSS, and
+Disk comparison is inconclusive: the per-run `df` sample ranges overlap
+(ours 557056..1323008 bytes, incumbent 585728..1282048 bytes), so the
+median ratio alone supports no disk gain claim. Add wall, peak RSS, and
 warm start are parity at best on this loaded run and fail the 1.0
 gate. Cold list is one first-exec sample per side, so 0.424 is not a
-proven gain. No time or best-in-class claim is made. Native
+proven gain. No time or disk claim is made. Native
 `git worktree add` places tracked files only, so its disk number is
 not comparable. Full protocol, harness, and raw data:
 [`bench/README.md`](bench/README.md).

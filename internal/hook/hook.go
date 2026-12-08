@@ -112,11 +112,7 @@ func Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "coworktree: hook: %v\n", err)
 		return 1
 	}
-	var used uint64
-	if res.DiskBefore > res.DiskAfter {
-		used = res.DiskBefore - res.DiskAfter
-	}
-	fmt.Fprintf(stderr, "coworktree: (%s) files=%d payload_files=%d apparent=%dB payload_apparent=%dB disk=%dB\n", res.Mode.String(), res.Files, res.PayloadFiles, res.Apparent, res.PayloadApparent, used)
+	fmt.Fprintf(stderr, "coworktree: %s", res.Summary())
 	fmt.Fprintln(stdout, dst)
 	return 0
 }
