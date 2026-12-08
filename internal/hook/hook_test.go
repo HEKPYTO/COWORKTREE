@@ -3,6 +3,7 @@ package hook
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -54,10 +55,18 @@ func resolvedPath(t *testing.T, path string) string {
 	}
 	return filepath.Clean(path)
 }
+func hookInput(t *testing.T, fields map[string]string) string {
+	t.Helper()
+	data, err := json.Marshal(fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
 
 func TestHookCreatesWorktreeWithPayload(t *testing.T) {
 	repo := makeHookRepo(t)
-	input := `{"session_id":"s1","transcript_path":"/tmp/t.jsonl","cwd":"` + repo + `","hook_event_name":"WorktreeCreate","name":"feature-auth"}`
+	input := hookInput(t, map[string]string{"session_id": "s1", "transcript_path": "/tmp/t.jsonl", "cwd": repo, "hook_event_name": "WorktreeCreate", "name": "feature-auth"})
 	var stdout, stderr bytes.Buffer
 	code := Run(context.Background(), strings.NewReader(input), &stdout, &stderr)
 	if code != 0 {
@@ -94,9 +103,9 @@ func TestHookRejectsBadInput(t *testing.T) {
 	repo := makeHookRepo(t)
 	cases := []string{
 		`not json`,
-		`{"hook_event_name":"WorktreeCreate","cwd":"` + repo + `"}`,
-		`{"hook_event_name":"WorktreeCreate","cwd":"` + repo + `","name":"../evil"}`,
-		`{"hook_event_name":"SomethingElse","cwd":"` + repo + `","name":"x1"}`,
+		hookInput(t, map[string]string{"hook_event_name": "WorktreeCreate", "cwd": repo}),
+		hookInput(t, map[string]string{"hook_event_name": "WorktreeCreate", "cwd": repo, "name": "../evil"}),
+		hookInput(t, map[string]string{"hook_event_name": "SomethingElse", "cwd": repo, "name": "x1"}),
 	}
 	for _, input := range cases {
 		var stdout, stderr bytes.Buffer
@@ -116,7 +125,7 @@ func TestHookRejectsBadInput(t *testing.T) {
 func TestHookFailureLeavesNoPartialTree(t *testing.T) {
 	repo := makeHookRepo(t)
 	runGit(t, repo, "branch", "worktree-dup", "HEAD")
-	input := `{"hook_event_name":"WorktreeCreate","cwd":"` + repo + `","name":"dup"}`
+	input := hookInput(t, map[string]string{"hook_event_name": "WorktreeCreate", "cwd": repo, "name": "dup"})
 	var stdout, stderr bytes.Buffer
 	code := Run(context.Background(), strings.NewReader(input), &stdout, &stderr)
 	if code == 0 {
@@ -132,7 +141,7 @@ func TestHookNestedFromInnerWorktreeStaysAtMainRoot(t *testing.T) {
 	repo := makeHookRepo(t)
 	root := resolvedPath(t, repo)
 	runHook := func(cwd, name string) string {
-		input := `{"hook_event_name":"WorktreeCreate","cwd":"` + cwd + `","name":"` + name + `"}`
+		input := hookInput(t, map[string]string{"hook_event_name": "WorktreeCreate", "cwd": cwd, "name": name})
 		var stdout, stderr bytes.Buffer
 		code := Run(context.Background(), strings.NewReader(input), &stdout, &stderr)
 		if code != 0 {
