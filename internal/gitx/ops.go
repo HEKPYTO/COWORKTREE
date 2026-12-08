@@ -90,3 +90,7 @@ func (r Repo) Branches(ctx context.Context) ([]string, error) {
 	}
 	return names, nil
 }
+
+func (r Repo) WorktreePrune(ctx context.Context) error {
+	return r.Run(ctx, "worktree", "prune")
+}

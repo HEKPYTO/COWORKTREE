@@ -117,6 +117,7 @@ func cleanup(ctx context.Context, srcRepo gitx.Repo, dstAbs string, createdBranc
 	defer cancel()
 	_ = srcRepo.WorktreeUnlock(cctx, dstAbs)
 	_ = srcRepo.WorktreeRemove(cctx, dstAbs)
+	_ = srcRepo.WorktreePrune(cctx)
 	for _, branch := range createdBranches {
 		_ = srcRepo.BranchDelete(cctx, branch)
 	}
