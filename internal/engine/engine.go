@@ -49,6 +49,22 @@ type platformOps interface {
 	fileTimes(info fs.FileInfo) (atime, mtime time.Time)
 }
 
+func CloneFileMode(e Engine, src, dst string, perm fs.FileMode) (Mode, error) {
+	ops, ok := e.(platformOps)
+	if !ok {
+		return Refused, fmt.Errorf("engine without platform operations")
+	}
+	return ops.cloneFileMode(src, dst, perm)
+}
+
+func HardlinkID(e Engine, src string, info fs.FileInfo) (string, uint64, bool) {
+	ops, ok := e.(platformOps)
+	if !ok {
+		return "", 0, false
+	}
+	return ops.hardlinkID(src, info)
+}
+
 func cleanPerm(perm fs.FileMode) fs.FileMode {
 	return perm & (fs.ModePerm | fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky)
 }
