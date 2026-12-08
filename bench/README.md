@@ -130,6 +130,12 @@ native: fail, ours is slower. Equal-work claim vs the oracle: ours median
 Payload placement was the new per-file clone cost profiled
 and reduced; the losses above are recorded as measured.
 
+The 10-run compare comparison cited in the root README (ours median df
+0.6 MB vs oracle 1.2 MB) is inconclusive on disk: the per-run df
+ranges overlap (ours 557056..1323008 bytes, oracle
+585728..1282048 bytes), so by step 8 the medians support no disk
+gain claim.
+
 Regenerate with a release binary and an oracle path:
 
 ```sh
