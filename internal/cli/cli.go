@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"coworktree/internal/gitx"
@@ -112,11 +113,24 @@ func NeedsPassthrough(ctx context.Context, args []string) bool {
 	}
 	indexSet := os.Getenv("GIT_INDEX_FILE") != ""
 	repo := gitx.New(".")
-	v, err := repo.Version(ctx)
-	gitOK := err == nil && gitx.SupportsSeed(v)
+	var v gitx.Version
+	var verr error
+	var active bool
+	var serr error
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		v, verr = repo.Version(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		active, serr = repo.SparseCheckoutActive(ctx)
+	}()
+	wg.Wait()
+	gitOK := verr == nil && gitx.SupportsSeed(v)
 	sparse := true
 	if gitOK {
-		active, serr := repo.SparseCheckoutActive(ctx)
 		sparse = serr != nil || active
 	}
 	return passthroughDecision(args, indexSet, gitOK, sparse)
