@@ -184,15 +184,16 @@ func acquireWorktreeLock(ctx context.Context, repo gitx.Repo) (func(), error) {
 func cleanup(ctx context.Context, srcRepo gitx.Repo, dstAbs string, createdBranches []string, removeDir bool) {
 	cctx, cancel := freshCtx(ctx)
 	defer cancel()
-	release, _ := acquireWorktreeLock(cctx, srcRepo)
+	release, err := acquireWorktreeLock(cctx, srcRepo)
+	if err != nil {
+		return
+	}
+	defer release()
 	_ = srcRepo.WorktreeUnlock(cctx, dstAbs)
 	_ = srcRepo.WorktreeRemove(cctx, dstAbs)
 	_ = srcRepo.WorktreePrune(cctx)
 	for _, branch := range createdBranches {
 		_ = srcRepo.BranchDelete(cctx, branch)
-	}
-	if release != nil {
-		release()
 	}
 	if removeDir {
 		_ = os.RemoveAll(dstAbs)
@@ -265,25 +266,125 @@ func registeredWorktreeState(ctx context.Context, repo gitx.Repo, dstAbs string)
 	return "", false, false
 }
 
+type seedingMarker struct {
+	mode       string
+	preExisted bool
+	branch     string
+}
+
+func parseSeedingMarker(data []byte) seedingMarker {
+	lines := strings.Split(string(data), "\n")
+	marker := seedingMarker{}
+	if len(lines) > 0 {
+		marker.mode = strings.TrimSpace(lines[0])
+	}
+	if len(lines) > 1 {
+		marker.preExisted = strings.TrimSpace(lines[1]) == "1"
+	}
+	if len(lines) > 2 {
+		marker.branch = strings.TrimSpace(lines[2])
+	}
+	return marker
+}
+
+func writeSeedingMarker(dstAbs, mode string, preExisted bool, branch string) error {
+	existed := "0"
+	if preExisted {
+		existed = "1"
+	}
+	return os.WriteFile(seedingMarkerPath(dstAbs), []byte(mode+"\n"+existed+"\n"+branch+"\n"), 0o644)
+}
+
+func seedingMarkerMode(req Request, before map[string]bool) string {
+	if req.BranchForce && req.Branch != "" && before[req.Branch] {
+		return "F"
+	}
+	return "N"
+}
+
+func branchWouldBeCreated(req Request, before map[string]bool) bool {
+	if req.Branch != "" {
+		return !(req.BranchForce && before[req.Branch])
+	}
+	return !req.Detach
+}
+
+func branchExists(ctx context.Context, repo gitx.Repo, branch string) bool {
+	branches, err := repo.Branches(ctx)
+	if err != nil {
+		return true
+	}
+	for _, existing := range branches {
+		if existing == branch {
+			return true
+		}
+	}
+	return false
+}
+
 func reclaimAbandonedSeed(ctx context.Context, repo gitx.Repo, dstAbs string) {
-	marker := seedingMarkerPath(dstAbs)
-	data, err := os.ReadFile(marker)
+	markerPath := seedingMarkerPath(dstAbs)
+	data, err := os.ReadFile(markerPath)
 	if err != nil {
 		return
 	}
-	release, _ := acquireWorktreeLock(ctx, repo)
-	branch, locked, registered := registeredWorktreeState(ctx, repo, dstAbs)
-	if release != nil {
-		release()
+	marker := parseSeedingMarker(data)
+	if marker.mode == "C" {
+		_ = os.Remove(markerPath)
+		return
 	}
-	if registered && locked {
-		var created []string
-		if branch != "" && !strings.HasPrefix(string(data), "F") {
-			created = []string{branch}
+	release, err := acquireWorktreeLock(ctx, repo)
+	if err != nil {
+		return
+	}
+	branch, _, registered := registeredWorktreeState(ctx, repo, dstAbs)
+	if !registered {
+		ok := true
+		if marker.branch != "" && marker.mode != "F" {
+			_ = repo.BranchDelete(ctx, marker.branch)
+			if branchExists(ctx, repo, marker.branch) {
+				ok = false
+			}
 		}
-		cleanup(ctx, repo, dstAbs, created, true)
+		if !marker.preExisted {
+			if err := os.RemoveAll(dstAbs); err != nil {
+				ok = false
+			}
+			if _, err := os.Lstat(dstAbs); !os.IsNotExist(err) {
+				ok = false
+			}
+		}
+		_ = repo.WorktreePrune(ctx)
+		release()
+		if ok {
+			_ = os.Remove(markerPath)
+		}
+		return
 	}
-	_ = os.Remove(marker)
+	release()
+	effectiveBranch := branch
+	if effectiveBranch == "" {
+		effectiveBranch = marker.branch
+	}
+	var created []string
+	if effectiveBranch != "" && marker.mode != "F" {
+		created = []string{effectiveBranch}
+	}
+	cleanup(ctx, repo, dstAbs, created, !marker.preExisted)
+	if isRegisteredWorktree(ctx, repo, dstAbs) {
+		return
+	}
+	if !marker.preExisted {
+		if _, err := os.Lstat(dstAbs); !os.IsNotExist(err) {
+			return
+		}
+	}
+	for _, createdBranch := range created {
+		if branchExists(ctx, repo, createdBranch) {
+			return
+		}
+	}
+	_ = os.Remove(markerPath)
 }
 
 func acquireDestinationLock(dstAbs string) (func(), error) {
@@ -368,13 +469,6 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 	defer unlockDst()
 	srcRepo := gitx.New(srcRoot)
 	reclaimAbandonedSeed(ctx, srcRepo, dstAbs)
-	markerMode := "N"
-	if req.BranchForce {
-		markerMode = "F"
-	}
-	if err := os.WriteFile(seedingMarkerPath(dstAbs), []byte(markerMode+"\n"), 0o644); err != nil {
-		return Result{Mode: engine.Refused}, err
-	}
 	strict := req.Strict
 	var strictVal bool
 	var strictErr error
@@ -444,6 +538,12 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 			dstEmptyDir = true
 			dstPerm = info.Mode().Perm()
 		}
+	}
+	if !branchesKnown && branchWouldBeCreated(req, beforeBranches) {
+		return Result{Mode: engine.Refused}, fmt.Errorf("branch snapshot unavailable")
+	}
+	if err := writeSeedingMarker(dstAbs, seedingMarkerMode(req, beforeBranches), dstExisted, req.Branch); err != nil {
+		return Result{Mode: engine.Refused}, err
 	}
 	releaseRepo, lockErr := acquireWorktreeLock(ctx, srcRepo)
 	if lockErr != nil {
@@ -616,18 +716,21 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 		ucancel()
 		return fatal(fmt.Errorf("worktree lock: %w", lockErr))
 	}
+	if flushStarted {
+		flushWG.Wait()
+		if flushErr != nil {
+			releaseRepo()
+			ucancel()
+			return fatal(fmt.Errorf("fast index sync: %w", flushErr))
+		}
+	}
 	unlockErr := dstRepo.WorktreeUnlock(uctx, dstAbs)
 	releaseRepo()
 	ucancel()
 	if unlockErr != nil {
 		return fatal(fmt.Errorf("unlock: %w", unlockErr))
 	}
-	if flushStarted {
-		flushWG.Wait()
-		if flushErr != nil {
-			return fatal(fmt.Errorf("fast index sync: %w", flushErr))
-		}
-	}
+	_ = writeSeedingMarker(dstAbs, "C", dstExisted, req.Branch)
 	mode := stats.Mode
 	if payloadRes.Files != 0 || payloadRes.VenvBuilt {
 		if stats.Mode == engine.FullCopy || payloadRes.Mode == engine.FullCopy {
