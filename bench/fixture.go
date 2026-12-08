@@ -14,6 +14,9 @@ type FixtureConfig struct {
 	TrackedBytes int64
 	PayloadBytes int64
 	SparseBytes  int64
+	DeepDepth    int
+	Adds         int
+	SizeMatrix   bool
 }
 
 func DefaultFixtureConfig() FixtureConfig {
@@ -23,6 +26,36 @@ func DefaultFixtureConfig() FixtureConfig {
 		TrackedBytes: 128 * 1024,
 		PayloadBytes: 32 * 1024,
 		SparseBytes:  50 * 1024 * 1024,
+		Adds:         1,
+	}
+}
+
+func trackedRelPath(idx int, depth int) string {
+	parts := make([]string, 0, depth+1)
+	n := idx
+	for range depth {
+		parts = append(parts, fmt.Sprintf("d%02d", n%100))
+		n /= 100
+	}
+	parts = append(parts, fmt.Sprintf("tracked_%04d.bin", idx))
+	return filepath.Join(parts...)
+}
+
+func fixtureFileSize(idx int, matrix bool, base int64) int64 {
+	if !matrix {
+		return base
+	}
+	switch idx % 5 {
+	case 0:
+		return 0
+	case 1:
+		return 1
+	case 2:
+		return 4096
+	case 3:
+		return 128 * 1024
+	default:
+		return 1024 * 1024
 	}
 }
 
@@ -87,14 +120,17 @@ func GenerateFixture(root string, cfg FixtureConfig) error {
 	block := make([]byte, 4096)
 	fillBlock(block)
 	for idx := range make([]struct{}, cfg.Tracked) {
-		name := fmt.Sprintf("tracked_%04d.bin", idx)
-		if err := writeRepeated(filepath.Join(srcDir, name), block, cfg.TrackedBytes); err != nil {
+		path := filepath.Join(srcDir, trackedRelPath(idx, cfg.DeepDepth))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return err
+		}
+		if err := writeRepeated(path, block, fixtureFileSize(idx, cfg.SizeMatrix, cfg.TrackedBytes)); err != nil {
 			return err
 		}
 	}
 	for idx := range make([]struct{}, cfg.Payload) {
 		name := fmt.Sprintf("f%05d.dat", idx)
-		if err := writeRepeated(filepath.Join(pkgDir, name), block, cfg.PayloadBytes); err != nil {
+		if err := writeRepeated(filepath.Join(pkgDir, name), block, fixtureFileSize(idx, cfg.SizeMatrix, cfg.PayloadBytes)); err != nil {
 			return err
 		}
 	}

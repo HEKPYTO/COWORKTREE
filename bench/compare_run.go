@@ -37,12 +37,15 @@ func finishCompare(rep *CompareReport, jsonPath string) int {
 	}
 	corrOK := len(rep.Sides) == 2 && rep.Sides[0].correctnessOK() && rep.Sides[1].correctnessOK()
 	rep.Pass = rep.Error == "" && comparePass(rep.Ratios, corrOK)
+	rep.Failures = compareFailures(*rep)
 	data, err := json.MarshalIndent(rep, "", "  ")
 	writeErr := err
-	if err == nil {
+	if err == nil && jsonPath != "-" {
 		writeErr = os.WriteFile(jsonPath, append(data, '\n'), 0o644)
 	}
-	if ok {
+	if jsonPath == "-" {
+		fmt.Println(string(data))
+	} else if ok {
 		fmt.Printf("%.6f\n", m)
 	} else {
 		fmt.Println("NaN")
@@ -51,7 +54,9 @@ func finishCompare(rep *CompareReport, jsonPath string) int {
 		fmt.Fprintf(os.Stderr, "compare: write json: %v\n", writeErr)
 		return 2
 	}
-	fmt.Fprintf(os.Stderr, "compare: wrote %s pass=%v\n", jsonPath, rep.Pass)
+	if jsonPath != "-" {
+		fmt.Fprintf(os.Stderr, "compare: wrote %s pass=%v\n", jsonPath, rep.Pass)
+	}
 	if !ok {
 		fmt.Fprintln(os.Stderr, "compare: ratio unavailable (missing side or non-positive oracle metric)")
 		return 2
@@ -107,13 +112,13 @@ func runCompare(cfg FixtureConfig, runs, warmup int, oursPath, oraclePath, jsonP
 		LoadBefore:    loadAverage(),
 		Git:           gitVersion(),
 		Go:            goVersion(),
-		Fixture:       compareFixture{Tracked: cfg.Tracked, Payload: cfg.Payload, TrackedBytes: cfg.TrackedBytes, PayloadBytes: cfg.PayloadBytes, SparseBytes: cfg.SparseBytes},
+		Fixture:       compareFixtureFrom(cfg),
 		Runs:          runs,
 		Warmup:        warmup,
 		OursPath:      oursPath,
 		OraclePath:    oraclePath,
 		VerifyCommand: compareVerifyCommand(runs, warmup, oursPath, oraclePath, jsonPath, cfg),
-		Method:        compareMethods(runs, warmup),
+		Method:        compareMethods(runs, warmup, cfg),
 		LowerIsBetter: true,
 		Target:        1.0,
 	}

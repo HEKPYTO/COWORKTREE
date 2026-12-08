@@ -51,6 +51,15 @@ func regenCommand(runs int, warmup int, ours string, oracle string, cfg FixtureC
 		fmt.Sprintf("-payload-bytes=%d", cfg.PayloadBytes),
 		fmt.Sprintf("-sparse-bytes=%d", cfg.SparseBytes),
 	)
+	if 0 < cfg.DeepDepth {
+		parts = append(parts, fmt.Sprintf("-deep-depth=%d", cfg.DeepDepth))
+	}
+	if 1 < cfg.Adds {
+		parts = append(parts, fmt.Sprintf("-adds=%d", cfg.Adds))
+	}
+	if cfg.SizeMatrix {
+		parts = append(parts, "-size-matrix")
+	}
 	if out != "" {
 		parts = append(parts, "-out="+out)
 	}
@@ -71,6 +80,8 @@ func main() {
 	flag.Int64Var(&cfg.TrackedBytes, "tracked-bytes", cfg.TrackedBytes, "bytes per tracked file")
 	flag.Int64Var(&cfg.PayloadBytes, "payload-bytes", cfg.PayloadBytes, "bytes per payload file")
 	flag.Int64Var(&cfg.SparseBytes, "sparse-bytes", cfg.SparseBytes, "sparse file size")
+	flag.IntVar(&cfg.DeepDepth, "deep-depth", cfg.DeepDepth, "nested directory levels for tracked files (0 keeps flat paths)")
+	flag.IntVar(&cfg.Adds, "adds", cfg.Adds, "concurrent adds started per timed round")
 	flag.Parse()
 	if !(*runs > 0) {
 		fmt.Fprintln(os.Stderr, "-runs must be positive")
@@ -89,6 +100,8 @@ func main() {
 		{"-tracked-bytes must be > 0", 0 >= cfg.TrackedBytes},
 		{"-payload-bytes must be > 0", 0 >= cfg.PayloadBytes},
 		{"-sparse-bytes must be >= 0", 0 > cfg.SparseBytes},
+		{"-deep-depth must be >= 0", 0 > cfg.DeepDepth},
+		{"-adds must be >= 1", 1 > cfg.Adds},
 	}
 	for _, check := range checks {
 		if check.bad {

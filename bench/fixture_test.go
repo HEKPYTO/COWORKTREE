@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -103,5 +104,71 @@ func TestGenerateFixture(t *testing.T) {
 	out, err := cmd.CombinedOutput()
 	if err != nil || len(out) != 0 {
 		t.Fatalf("status = %q err %v", out, err)
+	}
+}
+
+func TestGenerateFixtureDeepPaths(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	root := t.TempDir()
+	cfg := FixtureConfig{
+		Tracked:      8,
+		Payload:      4,
+		TrackedBytes: 64,
+		PayloadBytes: 64,
+		SparseBytes:  1024,
+		DeepDepth:    3,
+	}
+	if err := GenerateFixture(root, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got := countTestRegular(t, filepath.Join(root, "src")); got != 8 {
+		t.Fatalf("tracked count = %d, want 8", got)
+	}
+	for _, rel := range []string{
+		filepath.Join("d00", "d00", "d00", "tracked_0000.bin"),
+		filepath.Join("d01", "d00", "d00", "tracked_0001.bin"),
+		filepath.Join("d02", "d00", "d00", "tracked_0002.bin"),
+	} {
+		if _, err := os.Stat(filepath.Join(root, "src", rel)); err != nil {
+			t.Fatalf("deep tracked path %s: %v", rel, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, "src", "tracked_0001.bin")); !os.IsNotExist(err) {
+		t.Fatalf("flat tracked path must not exist in deep mode: %v", err)
+	}
+	cmd := exec.Command("git", "-C", root, "status", "--porcelain")
+	out, err := cmd.CombinedOutput()
+	if err != nil || len(out) != 0 {
+		t.Fatalf("status = %q err %v", out, err)
+	}
+}
+
+func TestGenerateFixtureSizeMatrix(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	root := t.TempDir()
+	cfg := FixtureConfig{
+		Tracked:      5,
+		Payload:      5,
+		TrackedBytes: 999,
+		PayloadBytes: 999,
+		SizeMatrix:   true,
+	}
+	if err := GenerateFixture(root, cfg); err != nil {
+		t.Fatal(err)
+	}
+	want := []int64{0, 1, 4096, 128 * 1024, 1024 * 1024}
+	for i, size := range want {
+		name := fmt.Sprintf("f%05d.dat", i)
+		info, err := os.Stat(filepath.Join(root, "node_modules", "pkg", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Size() != size {
+			t.Fatalf("%s size = %d, want %d", name, info.Size(), size)
+		}
 	}
 }
