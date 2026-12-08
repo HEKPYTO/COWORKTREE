@@ -172,6 +172,57 @@ func underAnyRoot(rel string, roots []string) bool {
 	return false
 }
 
+func canonicalDir(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+	if abs, err := filepath.Abs(path); err == nil {
+		return abs
+	}
+	return filepath.Clean(path)
+}
+
+func symlinkUnsafe(sourceRoot, link string) string {
+	root := canonicalDir(sourceRoot)
+	base := canonicalDir(filepath.Dir(link))
+	seen := map[string]bool{filepath.Clean(link): true}
+	cur := link
+	for range 40 {
+		target, err := os.Readlink(cur)
+		if err != nil {
+			return "unresolved symlink"
+		}
+		var next string
+		if filepath.IsAbs(target) {
+			next = filepath.Clean(target)
+		} else {
+			next = filepath.Clean(filepath.Join(base, target))
+		}
+		next = filepath.Join(canonicalDir(filepath.Dir(next)), filepath.Base(next))
+		rel, err := filepath.Rel(root, next)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return "target outside source tree"
+		}
+		if seen[next] {
+			return "symlink loop"
+		}
+		seen[next] = true
+		info, err := os.Lstat(next)
+		if err != nil {
+			if os.IsNotExist(err) {
+				return ""
+			}
+			return "unresolved symlink"
+		}
+		if info.Mode()&fs.ModeSymlink == 0 {
+			return ""
+		}
+		cur = next
+		base = filepath.Dir(next)
+	}
+	return "symlink loop"
+}
+
 func cloneOne(eng engine.Engine, src string, dst string, info fs.FileInfo, groups map[string]string, groupModes map[string]engine.Mode) (engine.Mode, error) {
 	pending := ""
 	if id, links, ok := engine.HardlinkID(eng, src, info); ok && links > 1 {
@@ -199,6 +250,7 @@ type topResult struct {
 	bytes   int64
 	special int
 	mode    engine.Mode
+	absent  bool
 }
 
 func parentDirs(rel string, top string, out map[string]bool) {
@@ -241,6 +293,12 @@ func placeTop(ctx context.Context, eng engine.Engine, sourceRoot string, stagedT
 		if err != nil {
 			return res, err
 		}
+		if reason := symlinkUnsafe(sourceRoot, srcTop); reason != "" {
+			fmt.Fprintf(log, "coworktree: payload: %s %s, skipping\n", top, reason)
+			res.special++
+			res.absent = true
+			return res, nil
+		}
 		if err := os.Symlink(target, stagedTop); err != nil {
 			return res, err
 		}
@@ -249,6 +307,7 @@ func placeTop(ctx context.Context, eng engine.Engine, sourceRoot string, stagedT
 	if !topInfo.IsDir() {
 		fmt.Fprintf(log, "coworktree: payload: %s is a special file, skipping\n", top)
 		res.special++
+		res.absent = true
 		return res, nil
 	}
 	fastRes, fastOK, fastErr := tryDirClone(ctx, eng, sourceRoot, stagedTop, top, rels, groups, groupModes)
@@ -289,6 +348,11 @@ func placeTop(ctx context.Context, eng engine.Engine, sourceRoot string, stagedT
 			res.files++
 			res.bytes += info.Size()
 		case info.Mode()&fs.ModeSymlink != 0:
+			if reason := symlinkUnsafe(sourceRoot, src); reason != "" {
+				fmt.Fprintf(log, "coworktree: payload: %s %s, skipping\n", rel, reason)
+				res.special++
+				continue
+			}
 			target, err := os.Readlink(src)
 			if err != nil {
 				return res, err
@@ -511,6 +575,10 @@ func Place(ctx context.Context, repo gitx.Repo, opts Options) (Result, error) {
 			}
 			continue
 		}
+		if tr.absent {
+			os.RemoveAll(stagedTop)
+			continue
+		}
 		if err := os.Rename(stagedTop, destTop); err != nil {
 			if _, serr := os.Lstat(destTop); serr == nil {
 				fmt.Fprintf(log, "coworktree: payload: %s exists, skipping\n", top)
@@ -617,6 +685,9 @@ func qualifyDirClone(ctx context.Context, eng engine.Engine, sourceRoot, top str
 			return nil
 		}
 		if info.Mode()&fs.ModeSymlink != 0 {
+			if symlinkUnsafe(sourceRoot, path) != "" {
+				return errDirCloneDisqualified
+			}
 			return nil
 		}
 		return errDirCloneDisqualified
