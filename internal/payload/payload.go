@@ -262,7 +262,7 @@ func updateGroups(groups map[string]string, stagedTop string, destTop string) {
 	}
 }
 
-func entryRootFor(destRoot string, rel string) (string, bool) {
+func entryRootFor(destRoot string, rel string) (string, bool, bool) {
 	parts := strings.Split(rel, "/")
 	cur := destRoot
 	prefix := ""
@@ -277,23 +277,36 @@ func entryRootFor(destRoot string, rel string) (string, bool) {
 		info, err := os.Lstat(cur)
 		if err != nil {
 			if os.IsNotExist(err) {
-				return prefix, true
+				return prefix, true, false
 			}
-			return "", false
+			return "", false, false
 		}
 		if i == last {
-			return "", false
+			return "", false, false
 		}
 		if info.Mode()&fs.ModeSymlink != 0 {
-			targetInfo, err := os.Stat(cur)
-			if err != nil || !targetInfo.IsDir() {
-				return "", false
-			}
-		} else if !info.IsDir() {
-			return "", false
+			return "", false, true
+		}
+		if !info.IsDir() {
+			return "", false, false
 		}
 	}
-	return "", false
+	return "", false, false
+}
+
+func symlinkBelow(destRoot string, rel string) bool {
+	cur := destRoot
+	for _, part := range strings.Split(rel, "/") {
+		cur = filepath.Join(cur, part)
+		info, err := os.Lstat(cur)
+		if err != nil {
+			return false
+		}
+		if info.Mode()&fs.ModeSymlink != 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func Place(ctx context.Context, repo gitx.Repo, opts Options) (Result, error) {
@@ -321,7 +334,15 @@ func Place(ctx context.Context, repo gitx.Repo, opts Options) (Result, error) {
 	byEntry := map[string][]string{}
 	var entries []string
 	for _, rel := range selected {
-		entry, ok := entryRootFor(opts.DestRoot, rel)
+		entry, ok, blocked := entryRootFor(opts.DestRoot, rel)
+		if blocked {
+			fmt.Fprintf(log, "coworktree: payload: %s under destination symlink, skipping\n", rel)
+			res.Skipped++
+			if opts.Strict {
+				return res, fmt.Errorf("payload: %s under destination symlink", rel)
+			}
+			continue
+		}
 		if !ok {
 			fmt.Fprintf(log, "coworktree: payload: %s exists, skipping\n", rel)
 			res.Skipped++
@@ -406,6 +427,13 @@ func Place(ctx context.Context, repo gitx.Repo, opts Options) (Result, error) {
 		}
 		if _, err := os.Lstat(filepath.Join(opts.DestRoot, filepath.FromSlash(venvRoot))); err == nil {
 			fmt.Fprintf(log, "coworktree: payload: venv %s exists, skipping rebuild\n", venvRoot)
+			continue
+		}
+		if symlinkBelow(opts.DestRoot, venvRoot) {
+			fmt.Fprintf(log, "coworktree: payload: venv %s under destination symlink, skipping rebuild\n", venvRoot)
+			if opts.Strict {
+				return res, fmt.Errorf("payload: venv %s under destination symlink", venvRoot)
+			}
 			continue
 		}
 		built, err := rebuildVenv(ctx, opts, log, venvRoot)

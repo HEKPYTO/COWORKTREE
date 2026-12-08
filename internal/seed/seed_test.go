@@ -503,3 +503,58 @@ func TestAddReadonlyDirNonStrictStillCreates(t *testing.T) {
 		t.Fatalf("ro = %q", data)
 	}
 }
+
+func TestAddDoesNotWriteThroughDestinationSymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("tracked symlink requires unix")
+	}
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	outside := filepath.Join(t.TempDir(), "outside")
+	if err := os.MkdirAll(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	repo := t.TempDir()
+	runGit(t, repo, "init", "-q")
+	runGit(t, repo, "config", "user.email", "test@example.invalid")
+	runGit(t, repo, "config", "user.name", "Test")
+	writeFile(t, filepath.Join(repo, ".gitignore"), "*.log\n")
+	writeFile(t, filepath.Join(repo, ".worktreeinclude"), "data/\n")
+	writeFile(t, filepath.Join(repo, "tracked.txt"), "tracked\n")
+	if err := os.Symlink(outside, filepath.Join(repo, "data")); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repo, "add", "-A")
+	runGit(t, repo, "commit", "-q", "-m", "init")
+	if err := os.Remove(filepath.Join(repo, "data")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(repo, "data", "note.log"), "escaped\n")
+	dst := filepath.Join(t.TempDir(), "wt")
+	var log bytes.Buffer
+	res, err := Add(context.Background(), repo, Request{Path: dst, Branch: "escbr", Log: &log})
+	if err != nil {
+		t.Fatalf("non-strict add: %v log=%q", err, log.String())
+	}
+	if res.PayloadFiles != 0 {
+		t.Fatalf("payload files = %d want 0 log=%q", res.PayloadFiles, log.String())
+	}
+	if _, err := os.Lstat(filepath.Join(outside, "note.log")); err == nil {
+		t.Fatal("payload escaped through destination symlink")
+	}
+	info, err := os.Lstat(filepath.Join(dst, "data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		t.Fatal("destination data must remain a symlink")
+	}
+	dstStrict := filepath.Join(t.TempDir(), "wt-strict")
+	if _, err := Add(context.Background(), repo, Request{Path: dstStrict, Branch: "escstrict", Strict: true}); err == nil {
+		t.Fatal("strict add through destination symlink must fail")
+	}
+	if _, err := os.Lstat(filepath.Join(outside, "note.log")); err == nil {
+		t.Fatal("strict payload escaped through destination symlink")
+	}
+}

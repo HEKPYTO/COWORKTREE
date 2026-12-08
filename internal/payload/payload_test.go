@@ -453,3 +453,55 @@ func TestPlaceVenvMismatchRemovesRebuilt(t *testing.T) {
 	}
 	assertAbsent(t, filepath.Join(dstStrict, ".venv"))
 }
+
+func TestPlaceDoesNotWriteThroughDestinationSymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("destination symlink requires unix")
+	}
+	for _, strict := range []bool{false, true} {
+		outside := filepath.Join(t.TempDir(), "outside")
+		if err := os.MkdirAll(outside, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		src := filepath.Join(t.TempDir(), "src")
+		dst := filepath.Join(t.TempDir(), "dst")
+		if err := os.MkdirAll(dst, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		initRepo(t, src)
+		writeFile(t, filepath.Join(src, ".gitignore"), "*.log\n")
+		writeFile(t, filepath.Join(src, ".worktreeinclude"), "data/\n")
+		writeFile(t, filepath.Join(src, "tracked.txt"), "tracked\n")
+		if err := os.Symlink(outside, filepath.Join(src, "data")); err != nil {
+			t.Fatal(err)
+		}
+		commitAll(t, src)
+		if err := os.Remove(filepath.Join(src, "data")); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(src, "data", "note.log"), "escaped\n")
+		if err := os.Symlink(outside, filepath.Join(dst, "data")); err != nil {
+			t.Fatal(err)
+		}
+		var log bytes.Buffer
+		res, err := place(t, src, dst, strict, &log)
+		if strict {
+			if err == nil {
+				t.Fatal("strict place through destination symlink must fail")
+			}
+		} else if err != nil {
+			t.Fatalf("non-strict place: %v log=%q", err, log.String())
+		}
+		if res.Files != 0 {
+			t.Fatalf("files = %d want 0 log=%q", res.Files, log.String())
+		}
+		assertAbsent(t, filepath.Join(outside, "note.log"))
+		info, err := os.Lstat(filepath.Join(dst, "data"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			t.Fatal("destination data must remain a symlink")
+		}
+	}
+}
