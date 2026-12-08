@@ -1,0 +1,58 @@
+name: Release verify
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to verify
+        required: true
+        type: string
+        default: v0.1.0
+permissions:
+  contents: read
+jobs:
+  verify:
+    name: ${{ matrix.slug }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-13
+            target: darwin/amd64
+            slug: macos-13-darwin-amd64
+          - os: macos-14
+            target: darwin/arm64
+            slug: macos-14-darwin-arm64
+          - os: ubuntu-24.04
+            target: linux/amd64
+            slug: ubuntu-24-04-linux-amd64
+          - os: ubuntu-24.04
+            target: linux/arm64
+            slug: ubuntu-24-04-linux-arm64
+            skip_reason: GitHub-hosted Ubuntu runners are amd64; linux/arm64 has no native runner
+          - os: windows-2022
+            target: windows/amd64
+            slug: windows-2022-windows-amd64
+          - os: windows-2022
+            target: windows/arm64
+            slug: windows-2022-windows-arm64
+            skip_reason: GitHub-hosted Windows runners are amd64; windows/arm64 has no native runner
+    env:
+      TAG: ${{ inputs.tag }}
+      TARGET: ${{ matrix.target }}
+      SKIP_REASON: ${{ matrix.skip_reason }}
+      OUT_DIR: release-verify/${{ matrix.slug }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Verify release assets
+        shell: bash
+        run: .github/scripts/release-verify.sh "$TAG" "$OUT_DIR" "$TARGET" "$SKIP_REASON"
+      - name: Upload verification artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-verify-${{ matrix.slug }}
+          path: ${{ env.OUT_DIR }}
+          if-no-files-found: error
