@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -24,6 +25,7 @@ type Request struct {
 	Detach      bool
 	Force       bool
 	Strict      bool
+	FastIndex   *bool
 	Log         io.Writer
 }
 
@@ -35,6 +37,44 @@ type Result struct {
 	PayloadApparent int64
 	DiskBefore      uint64
 	DiskAfter       uint64
+}
+
+func resolveFastIndex(ctx context.Context, repo gitx.Repo, req Request, logw io.Writer) bool {
+	if req.FastIndex != nil {
+		return *req.FastIndex
+	}
+	if v := os.Getenv("COWORKTREE_FAST_INDEX"); v != "" {
+		switch strings.ToLower(strings.TrimSpace(v)) {
+		case "1", "true", "yes", "on":
+			return true
+		case "0", "false", "no", "off":
+			return false
+		}
+		fmt.Fprintf(logw, "coworktree: fast index: invalid COWORKTREE_FAST_INDEX %q\n", v)
+		return true
+	}
+	v, err := repo.ConfigBoolOrDefault(ctx, "coworktree.fastIndex", true)
+	if err != nil {
+		fmt.Fprintf(logw, "coworktree: fast index: %v\n", err)
+		return true
+	}
+	return v
+}
+
+func verifyFastIndex(ctx context.Context, repo gitx.Repo, qualified map[string]bool) error {
+	if len(qualified) == 0 {
+		return nil
+	}
+	status, err := repo.StatusPorcelainZ(ctx)
+	if err != nil {
+		return err
+	}
+	for rel := range qualified {
+		if code, dirty := status[rel]; dirty {
+			return fmt.Errorf("patched entry dirty: %s (%s)", rel, code)
+		}
+	}
+	return nil
 }
 
 var probeDestination = func(eng engine.Engine, dst string) error {
@@ -225,8 +265,28 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 	if cerr != nil {
 		fmt.Fprintf(logw, "coworktree: seed clone: %v\n", cerr)
 	}
-	if err := dstRepo.UpdateIndexRefresh(ctx); err != nil {
-		fmt.Fprintf(logw, "coworktree: refresh: %v\n", err)
+	qualifiedSet := make(map[string]bool, len(rels))
+	for _, rel := range rels {
+		qualifiedSet[rel] = true
+	}
+	fastIndex := resolveFastIndex(ctx, srcRepo, req, logw)
+	if runtime.GOOS == "windows" {
+		fastIndex = false
+	}
+	refreshed := false
+	if fastIndex {
+		if err := dstRepo.PatchIndexStat(ctx, dstAbs, qualifiedSet); err != nil {
+			fmt.Fprintf(logw, "coworktree: fast index: %v\n", err)
+		} else if err := verifyFastIndex(ctx, dstRepo, qualifiedSet); err != nil {
+			fmt.Fprintf(logw, "coworktree: fast index verify: %v\n", err)
+		} else {
+			refreshed = true
+		}
+	}
+	if !refreshed {
+		if err := dstRepo.UpdateIndexRefresh(ctx); err != nil {
+			fmt.Fprintf(logw, "coworktree: refresh: %v\n", err)
+		}
 	}
 	if err := dstRepo.ResetHard(ctx); err != nil {
 		return fatal(fmt.Errorf("reset: %w", err))

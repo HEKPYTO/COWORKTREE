@@ -52,6 +52,9 @@ func parseAdd(args []string) (seed.Request, bool) {
 			req.Force = true
 		case t == "--strict":
 			req.Strict = true
+		case t == "--no-fast-index":
+			v := false
+			req.FastIndex = &v
 		case strings.HasPrefix(t, "-") && t != "-":
 			return seed.Request{}, false
 		default:
