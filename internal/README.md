@@ -13,6 +13,14 @@ marker plus a locked admin record; the next add to that destination
 reclaims them. All packages are internal to this module. See the
 root README for user-facing behavior.
 
+Plain `list` is rendered internally only in ordinary repositories;
+every other case falls back to native `git worktree list` (see the
+root README for the fallback conditions). A patched index is synced
+in the background and waited for before a successful `add` returns;
+a sync error fails the add. Fan-out is capped: clone and
+index-verification workers at 4, and seeded `add` limits
+`GOMAXPROCS` to 3 unless `GOMAXPROCS` is already set.
+
 | Package | Responsibility |
 |---|---|
 | `disk` | Free-space probe (`Free`) via `statfs` on unix and `GetDiskFreeSpaceEx` on Windows. |

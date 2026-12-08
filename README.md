@@ -15,8 +15,8 @@ extensions report sizes and candidates without removing anything. The
 Claude `WorktreeCreate` hook adapter replaces native worktree creation
 for Claude sessions. Shell completions cover bash, zsh, and fish, and CI
 runs on macOS, Linux, and Windows. Benchmarks publish per-metric
-ours/incumbent ratios and pass/fail verdicts against a 1.0 gate; the
-current table is under Benchmark below.
+ours/incumbent ratios and per-metric verdicts; the final v0.1.0 table
+is under Benchmark below.
 
 ## Features
 
@@ -174,36 +174,45 @@ The Claude `WorktreeCreate` adapter is the separate
 ## Benchmark
 
 Tracked plus payload fixture (300 tracked files x 128 KiB, 4000 payload
-files x 32 KiB), APFS volume, Apple M2, 8 cores, 10 alternating runs
-after 2 warmups, host load 4.05 falling to 3.21 during the run.
+files x 32 KiB), APFS volume, Apple MacBook Pro Mac14,7, Apple M2,
+8 cores, 10 alternating runs after 2 warmups. Loaded-host figures by
+owner choice (see below), not a quiesced result. Release binary 0.1.0
+at commit `06d8de2` (darwin/arm64, 3272034 bytes, sha256
+`00760dfe20faf8630b677e4afa29b66a12bc76e1fb0f028b33988a666a055b18`)
+against incumbent v0.1.1. Errors 0 and status clean on both sides in
+both comparison sessions.
 
-All metrics: lower is better. Bold marks the best value per metric.
+All metrics: lower is better. Ratios are ours/incumbent.
 
-| Metric (lower is better) | coworktree | incumbent v0.1.1 | Ratio ours/incumbent |
-| --- | --- | --- | --- |
-| Add wall, median | **0.252 s** | 0.253 s | 0.996 |
-| Peak RSS | **10.21 MB** | 10.24 MB | 0.997 |
-| Cold list | **0.088 s** | 0.098 s | 0.901 |
-| Warm list, median | **8.7 ms** | 13.8 ms | 0.628 |
-| `df` delta, median | **1.21 MB** | 1.36 MB | 0.888 |
+| Metric (lower is better) | Session 1 ours | Session 1 oracle | S1 ratio | Session 2 ours | Session 2 oracle | S2 ratio |
+| --- | --- | --- | --- | --- | --- | --- |
+| Add wall, median | 0.2210 s | 0.2488 s | 0.888 | 0.2116 s | 0.2543 s | 0.832 |
+| Peak RSS | 10567680 B | 11108352 B | 0.951 | 10420224 B | 10469376 B | 0.995 |
+| Cold list | 0.1116 s | 0.3712 s | 0.301 | 0.1094 s | 0.1018 s | 1.074 |
+| Warm list, median | 0.008807 s | 0.014026 s | 0.628 | 0.008860 s | 0.013736 s | 0.645 |
+| `df` delta, median | 1187840 B | 1361920 B | 0.872 | 1210368 B | 1355776 B | 0.893 |
 
-Final quiesced figures replace this table after the release gate.
+Session 1 load 1.91 to 2.19 passed its gate; session 2 load 3.05 to
+3.25 failed only on the single cold list sample. Add wall ranges do
+not overlap in either session (session 1: ours 0.2062-0.2364 s, oracle
+0.2458-0.2528 s; session 2: ours 0.2009-0.2274 s, oracle 0.2489-0.2575 s).
 
-All five ratios pass the 1.0 gate in this run. The add wall (0.996),
-peak RSS (0.997), and cold list (0.901) margins are narrow, so treat
-those three as near-parity rather than proven gains; warm list (0.628)
-and `df` (0.888) margins are wide. Cold list and peak RSS are single
-samples per side; cold list also pays the first-exec scan of a freshly
-staged binary on both sides (about 100 ms in isolation, with wide
-spread). The warm list gain repeats across runs (ratios 0.56 to 0.65).
-The pre-change baseline on this host failed the gate (add wall 0.897,
-peak RSS 1.058, cold list 0.302, warm list 1.021, `df` 0.860); its
-archived comparison JSON is pending and will be cited here once the final
-quiesced run lands. Native `git worktree add` places tracked files
-only, so its disk number is not comparable. Full protocol and harness:
-[`bench/README.md`](bench/README.md). The final results file
-(`bench/results-YYYYMMDD-os.md`) and the comparison JSON it links land
-with the quiesced release-gate run.
+Full harness (load 3.76 to 4.47): native `git worktree add` 0.075 s
+(0.075-0.078), `df` 37.7 MB; `cp -c -R` 0.133 s (0.131-0.148), `df`
+37.7 MB; coworktree 0.210 s (0.206-0.224), `df` 1.1 MB (1.1-2.5);
+incumbent 0.253 s (0.246-0.262), `df` 1.3 MB (1.3-1.3). All errors 0,
+status clean yes. Native and copy place tracked files only; coworktree
+and the incumbent place tracked plus payload.
+
+Verdicts: add wall is a robust win in both sessions. Warm list is a
+robust, repeatable win. Peak RSS is parity at best (median wins, ranges
+overlap, session 2 is parity). Cold list is inconclusive (one
+first-exec sample per side; ratio flips 0.301 to 1.074). Disk is not a
+durable claim (median lower in both sessions, ranges overlap in
+session 2 and the full harness). No five-metric domination and no
+quiesced result are claimed; the owner chose loaded-host conditions
+instead of waiting for a quiesced machine. Full protocol, ranges, and
+verdicts: [`bench/README.md`](bench/README.md).
 
 ## Build and test
 
