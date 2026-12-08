@@ -1,0 +1,182 @@
+package seed
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"coworktree/internal/disk"
+	"coworktree/internal/engine"
+	"coworktree/internal/gitx"
+)
+
+type Request struct {
+	Path        string
+	Commit      string
+	Branch      string
+	BranchForce bool
+	Detach      bool
+	Force       bool
+}
+
+type Result struct {
+	Mode       engine.Mode
+	Files      int
+	Apparent   int64
+	DiskBefore uint64
+	DiskAfter  uint64
+}
+
+func freeBytes(path string) uint64 {
+	p := path
+	for {
+		if _, err := os.Stat(p); err == nil {
+			break
+		}
+		parent := filepath.Dir(p)
+		if parent == p {
+			break
+		}
+		p = parent
+	}
+	n, err := disk.Free(p)
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+func qualify(ctx context.Context, repo gitx.Repo, srcRoot string) ([]string, error) {
+	dirty, err := repo.StatusPorcelainZ(ctx)
+	if err != nil {
+		return nil, err
+	}
+	modes, err := repo.LsFilesModes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	flags, err := repo.LsFilesFlags(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var candidates []string
+	for path, mode := range modes {
+		if mode != "100644" && mode != "100755" {
+			continue
+		}
+		if _, isDirty := dirty[path]; isDirty {
+			continue
+		}
+		f := flags[path]
+		if f.SkipWorktree || f.AssumeUnchanged {
+			continue
+		}
+		full := filepath.Join(srcRoot, filepath.FromSlash(path))
+		rel, err := filepath.Rel(srcRoot, full)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			continue
+		}
+		info, err := os.Lstat(full)
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		candidates = append(candidates, path)
+	}
+	sort.Strings(candidates)
+	attrs, err := repo.CheckAttrs(ctx, candidates)
+	if err != nil {
+		return nil, err
+	}
+	var rels []string
+	for _, path := range candidates {
+		skip := false
+		for _, name := range []string{"filter", "ident", "working-tree-encoding", "eol"} {
+			v := attrs[path][name]
+			if v != "" && v != "unspecified" {
+				skip = true
+				break
+			}
+		}
+		if !skip {
+			rels = append(rels, path)
+		}
+	}
+	return rels, nil
+}
+
+func cleanup(ctx context.Context, srcRepo, dstRepo gitx.Repo, dstAbs, branch string, createdBranch bool) {
+	_ = dstRepo.WorktreeUnlock(ctx, dstAbs)
+	_ = dstRepo.WorktreeRemove(ctx, dstAbs)
+	if createdBranch && branch != "" {
+		_ = srcRepo.BranchDelete(ctx, branch)
+	}
+	_ = os.RemoveAll(dstAbs)
+}
+
+func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
+	srcRoot, err := filepath.Abs(repoDir)
+	if err != nil {
+		return Result{Mode: engine.Refused}, err
+	}
+	if resolved, err := filepath.EvalSymlinks(srcRoot); err == nil {
+		srcRoot = resolved
+	}
+	dstAbs, err := filepath.Abs(req.Path)
+	if err != nil {
+		return Result{Mode: engine.Refused}, err
+	}
+	before := freeBytes(dstAbs)
+	eng := engine.New()
+	_ = eng.Probe(dstAbs)
+	srcRepo := gitx.New(srcRoot)
+	createdBranch := false
+	if req.Branch != "" && !srcRepo.BranchExists(ctx, req.Branch) {
+		createdBranch = true
+	}
+	commit := req.Commit
+	if commit == "" {
+		commit = "HEAD"
+	}
+	if err := srcRepo.WorktreeAddNoCheckoutLocked(ctx, dstAbs, commit, req.Branch, req.BranchForce, req.Detach, req.Force); err != nil {
+		return Result{Mode: engine.Refused}, err
+	}
+	dstRepo := gitx.New(dstAbs)
+	fatal := func(err error) (Result, error) {
+		cleanup(ctx, srcRepo, dstRepo, dstAbs, req.Branch, createdBranch)
+		return Result{Mode: engine.Refused}, err
+	}
+	if err := dstRepo.ReadTree(ctx); err != nil {
+		return fatal(fmt.Errorf("read-tree: %w", err))
+	}
+	rels, qerr := qualify(ctx, srcRepo, srcRoot)
+	if qerr != nil {
+		fmt.Fprintf(os.Stderr, "coworktree: qualify: %v\n", qerr)
+		rels = nil
+	}
+	stats, cerr := eng.CloneDirQualified(srcRoot, dstAbs, rels)
+	if cerr != nil {
+		fmt.Fprintf(os.Stderr, "coworktree: seed clone: %v\n", cerr)
+	}
+	if err := dstRepo.UpdateIndexRefresh(ctx); err != nil {
+		fmt.Fprintf(os.Stderr, "coworktree: refresh: %v\n", err)
+	}
+	if err := dstRepo.ResetHard(ctx); err != nil {
+		return fatal(fmt.Errorf("reset: %w", err))
+	}
+	head, herr := dstRepo.HeadOID(ctx)
+	zeroOID := strings.Repeat("0", 40)
+	headArg := "HEAD"
+	if herr == nil && head != "" {
+		zeroOID = strings.Repeat("0", len(head))
+		headArg = head
+	}
+	if err := dstRepo.HookPostCheckout(ctx, zeroOID, headArg); err != nil {
+		return fatal(fmt.Errorf("post-checkout hook: %w", err))
+	}
+	_ = dstRepo.WorktreeUnlock(ctx, dstAbs)
+	after := freeBytes(dstAbs)
+	return Result{Mode: stats.Mode, Files: stats.Files, Apparent: stats.Bytes, DiskBefore: before, DiskAfter: after}, nil
+}

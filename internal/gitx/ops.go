@@ -65,5 +65,5 @@ func (r Repo) BranchExists(ctx context.Context, branch string) bool {
 }
 
 func (r Repo) HookPostCheckout(ctx context.Context, zeroOID, headOID string) error {
-	return r.Run(ctx, "hook", "run", "--ignore-missing", "post-checkout", zeroOID, headOID, "1")
+	return r.Run(ctx, "hook", "run", "--ignore-missing", "post-checkout", "--", zeroOID, headOID, "1")
 }
