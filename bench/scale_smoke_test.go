@@ -142,3 +142,42 @@ func TestFileSizeSmoke(t *testing.T) {
 	}
 	runScaleSmoke(t, "size-matrix-smoke", cfg, 3, 1)
 }
+
+func TestSizeMatrixCLI(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	bin := smokeBinary(t)
+	jsonPath := filepath.Join(t.TempDir(), "matrix.json")
+	cmd := exec.Command("go", "run", ".", "-compare",
+		"-runs=1", "-warmup=0", "-ours="+bin, "-oracle="+bin,
+		"-tracked=5", "-payload=5", "-tracked-bytes=0", "-payload-bytes=0",
+		"-sparse-bytes=0", "-size-matrix", "-json="+jsonPath)
+	out, err := cmd.CombinedOutput()
+	if _, statErr := os.Stat(jsonPath); statErr != nil {
+		t.Fatalf("-size-matrix produced no JSON: %v: %s", statErr, out)
+	}
+
+	data, err := os.ReadFile(jsonPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep := new(CompareReport)
+	if err := json.Unmarshal(data, rep); err != nil {
+		t.Fatal(err)
+	}
+	if !rep.Fixture.SizeMatrix {
+		t.Fatalf("matrix flag missing from JSON fixture: %+v", rep.Fixture)
+	}
+	if len(rep.Sides) != 2 {
+		t.Fatalf("sides = %d, want 2", len(rep.Sides))
+	}
+	for _, side := range rep.Sides {
+		if !side.WorkOK || !side.ListOK || side.Errors != 0 || side.Error != "" {
+			t.Fatalf("side correctness failed: %+v", side)
+		}
+		if len(side.AddSamples) != 1 {
+			t.Fatalf("add samples = %d, want 1", len(side.AddSamples))
+		}
+	}
+}

@@ -66,6 +66,27 @@ func regenCommand(runs int, warmup int, ours string, oracle string, cfg FixtureC
 	return strings.Join(parts, " ")
 }
 
+func fixtureConfigError(cfg FixtureConfig) string {
+	checks := []struct {
+		name string
+		bad  bool
+	}{
+		{"-tracked must be >= 1", 1 > cfg.Tracked},
+		{"-payload must be >= 1", 1 > cfg.Payload},
+		{"-tracked-bytes must be >= 0", 0 > cfg.TrackedBytes},
+		{"-payload-bytes must be >= 0", 0 > cfg.PayloadBytes},
+		{"-sparse-bytes must be >= 0", 0 > cfg.SparseBytes},
+		{"-deep-depth must be >= 0", 0 > cfg.DeepDepth},
+		{"-adds must be >= 1", 1 > cfg.Adds},
+	}
+	for _, check := range checks {
+		if check.bad {
+			return check.name
+		}
+	}
+	return ""
+}
+
 func main() {
 	cfg := DefaultFixtureConfig()
 	runs := flag.Int("runs", 10, "timed runs per side")
@@ -82,6 +103,7 @@ func main() {
 	flag.Int64Var(&cfg.SparseBytes, "sparse-bytes", cfg.SparseBytes, "sparse file size")
 	flag.IntVar(&cfg.DeepDepth, "deep-depth", cfg.DeepDepth, "nested directory levels for tracked files (0 keeps flat paths)")
 	flag.IntVar(&cfg.Adds, "adds", cfg.Adds, "concurrent adds started per timed round")
+	flag.BoolVar(&cfg.SizeMatrix, "size-matrix", cfg.SizeMatrix, "cycle tracked and payload file sizes over 0, 1, 4096, 131072, and 1048576 bytes")
 	flag.Parse()
 	if !(*runs > 0) {
 		fmt.Fprintln(os.Stderr, "-runs must be positive")
@@ -91,23 +113,9 @@ func main() {
 		fmt.Fprintln(os.Stderr, "-warmup must not be negative")
 		os.Exit(2)
 	}
-	checks := []struct {
-		name string
-		bad  bool
-	}{
-		{"-tracked must be >= 1", 1 > cfg.Tracked},
-		{"-payload must be >= 1", 1 > cfg.Payload},
-		{"-tracked-bytes must be > 0", 0 >= cfg.TrackedBytes},
-		{"-payload-bytes must be > 0", 0 >= cfg.PayloadBytes},
-		{"-sparse-bytes must be >= 0", 0 > cfg.SparseBytes},
-		{"-deep-depth must be >= 0", 0 > cfg.DeepDepth},
-		{"-adds must be >= 1", 1 > cfg.Adds},
-	}
-	for _, check := range checks {
-		if check.bad {
-			fmt.Fprintln(os.Stderr, check.name)
-			os.Exit(2)
-		}
+	if msg := fixtureConfigError(cfg); msg != "" {
+		fmt.Fprintln(os.Stderr, msg)
+		os.Exit(2)
 	}
 	if *compare {
 		jp := *jsonOut
