@@ -32,48 +32,24 @@ supported `add` subset through to native `git worktree`.
 
 ## Quick start
 
-Prerequisites: Git 2.36 or newer and a clean source tree. Go 1.27 is
-required only to build from source. Install the binary in a directory
-on `PATH` (`~/.local/bin/` in this example), then run it from inside a
+Prerequisites: Git 2.36 or newer and Go 1.27. Build the binary in a
+directory on `PATH` (`~/.local/bin/` here), then run it from inside a
 repository:
 
 ```sh
-curl -LO https://github.com/HEKPYTO/GIT-COWORKTREE/releases/download/v0.1.0/git-coworktree_0.1.0_darwin_arm64.tar.gz
-curl -LO https://github.com/HEKPYTO/GIT-COWORKTREE/releases/download/v0.1.0/git-coworktree_0.1.0_checksums.txt
-grep darwin_arm64 git-coworktree_0.1.0_checksums.txt | shasum -a 256 -c -
-tar -xzf git-coworktree_0.1.0_darwin_arm64.tar.gz
+go build -o git-coworktree ./cmd/git-coworktree
 mkdir -p ~/.local/bin
-install -m 0755 git-coworktree_0.1.0_darwin_arm64/git-coworktree ~/.local/bin/
+install -m 0755 git-coworktree ~/.local/bin/
 git coworktree version
 git coworktree add ../wt-feature -b feature
 git -C ../wt-feature status
 ```
 
-Linux uses `git-coworktree_0.1.0_linux_amd64.tar.gz`; Windows uses
-`git-coworktree_0.1.0_windows_amd64.zip` (add its folder, containing
-`git-coworktree.exe`, to `PATH`). Verify any download against
-`git-coworktree_0.1.0_checksums.txt` before use. To build from source
-instead, run `go build -o git-coworktree ./cmd/git-coworktree` and put
-the binary on `PATH`.
-
 ## Results
 
-Ratios are git-coworktree over the incumbent tool; lower is better and
-the best ratio per row is bold. Add wall and warm list are proven
-wins. Peak RSS is parity. Cold list is inconclusive. Disk use has no
-durable claim. Full protocol, ranges, and verdicts are in
-[`bench/README.md`](bench/README.md).[^bench]
-
-| Metric (lower is better) | Session 1 ratio | Session 2 ratio | Verdict |
-| --- | ---: | ---: | --- |
-| Add wall | **0.888** | **0.832** | win |
-| Warm list | **0.628** | **0.645** | win |
-| Peak RSS | **0.951** | **0.995** | parity |
-| Cold list | **0.301** | 1.074 | inconclusive |
-| Disk (`df` delta) | **0.872** | **0.893** | no durable claim |
-
-[^bench]: Measurements ran on a loaded host across two sessions; see
-    the linked protocol before trusting a single number.
+The controlled benchmark uses paired per-round samples. The protocol,
+sample counts, medians, interquartile ranges, paired ratios, and 95
+percent confidence intervals are in [`bench/README.md`](bench/README.md).
 
 ## Development
 
