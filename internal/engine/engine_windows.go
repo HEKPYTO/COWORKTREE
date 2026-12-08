@@ -13,9 +13,14 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-const fsctlDuplicateExtentsToFile = 0x000900C1
-
 type windowsEngine struct{}
+
+type duplicateExtentsData struct {
+	FileHandle   windows.Handle
+	SourceOffset int64
+	TargetOffset int64
+	ByteCount    int64
+}
 
 func New() Engine { return windowsEngine{} }
 
@@ -37,14 +42,20 @@ func tryDuplicateExtents(src, dst string) error {
 		return err
 	}
 	defer df.Close()
-	var data struct {
-		SourceOffset int64
-		TargetOffset int64
-		ByteCount    int64
+	if err := df.Truncate(info.Size()); err != nil {
+		return err
 	}
-	data.ByteCount = info.Size()
+	data := duplicateExtentsData{
+		FileHandle: windows.Handle(sf.Fd()),
+		ByteCount:  info.Size(),
+	}
 	var returned uint32
-	return windows.DeviceIoControl(windows.Handle(df.Fd()), fsctlDuplicateExtentsToFile, (*byte)(unsafe.Pointer(&data)), uint32(unsafe.Sizeof(data)), nil, 0, &returned, nil)
+	err = windows.DeviceIoControl(windows.Handle(df.Fd()), windows.FSCTL_DUPLICATE_EXTENTS_TO_FILE, (*byte)(unsafe.Pointer(&data)), uint32(unsafe.Sizeof(data)), nil, 0, &returned, nil)
+	if err != nil {
+		_ = df.Truncate(0)
+		return err
+	}
+	return nil
 }
 
 func (windowsEngine) Probe(dst string) error {
