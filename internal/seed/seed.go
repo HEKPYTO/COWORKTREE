@@ -167,6 +167,37 @@ func newBranches(ctx context.Context, repo gitx.Repo, before map[string]bool, kn
 	return diffBranches(before, after, true)
 }
 
+func acquireDestinationLock(dstAbs string) (func(), error) {
+	if err := os.MkdirAll(filepath.Dir(dstAbs), 0o755); err != nil {
+		return nil, err
+	}
+	lockPath := dstAbs + ".coworktree-lock"
+	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if err != nil {
+		return nil, fmt.Errorf("destination %s is already being added: %w", dstAbs, err)
+	}
+	return func() {
+		_ = f.Close()
+		_ = os.Remove(lockPath)
+	}, nil
+}
+func isRegisteredWorktree(ctx context.Context, repo gitx.Repo, dstAbs string) bool {
+	out, err := repo.Output(ctx, "worktree", "list", "--porcelain", "-z")
+	if err != nil {
+		return false
+	}
+	candidates := map[string]bool{filepath.Clean(dstAbs): true}
+	if resolved, err := filepath.EvalSymlinks(dstAbs); err == nil {
+		candidates[filepath.Clean(resolved)] = true
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		line = strings.TrimSuffix(line, "\x00")
+		if strings.HasPrefix(line, "worktree ") && candidates[strings.TrimPrefix(line, "worktree ")] {
+			return true
+		}
+	}
+	return false
+}
 func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 	callerDir, err := filepath.Abs(repoDir)
 	if err != nil {
@@ -194,6 +225,11 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 	if logw == nil {
 		logw = os.Stderr
 	}
+	unlockDst, lockErr := acquireDestinationLock(dstAbs)
+	if lockErr != nil {
+		return Result{Mode: engine.Refused}, lockErr
+	}
+	defer unlockDst()
 	srcRepo := gitx.New(srcRoot)
 	strict := req.Strict
 	if !strict {
@@ -243,9 +279,16 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 		req.Branch, req.BranchForce, req.Detach, req.Force)
 	if addErr != nil {
 		cctx, cancel := freshCtx(ctx)
-		created := newBranches(cctx, srcRepo, beforeBranches, branchesKnown)
+		_ = srcRepo.WorktreePrune(cctx)
+		if req.Branch != "" && branchesKnown && !beforeBranches[req.Branch] {
+			_ = srcRepo.BranchDelete(cctx, req.Branch)
+		}
+		if !dstExisted {
+			if _, serr := os.Lstat(dstAbs); serr == nil && !isRegisteredWorktree(cctx, srcRepo, dstAbs) {
+				_ = os.RemoveAll(dstAbs)
+			}
+		}
 		cancel()
-		cleanup(ctx, srcRepo, dstAbs, created, !dstExisted)
 		return Result{Mode: engine.Refused}, addErr
 	}
 	dstRepo := gitx.New(dstAbs)
