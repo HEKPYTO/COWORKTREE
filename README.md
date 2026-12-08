@@ -140,11 +140,15 @@ Tracked plus payload fixture (300 tracked files x 128 KiB, 4000 payload
 files x 32 KiB), APFS volume, 8 cores, 10 alternating runs after 2
 warmups, host load 4.24 to 4.44.
 
-| Side | Add wall | Peak RSS | Cold list | Warm list | `df` delta |
-| --- | --- | --- | --- | --- | --- |
-| coworktree | 0.375 s | 11.09 MB | 0.150 s | 17.4 ms | 0.6 MB |
-| incumbent v0.1.1 | 0.353 s | 10.65 MB | 0.354 s | 17.0 ms | 1.2 MB |
-| ratio (ours/incumbent) | 1.062 | 1.042 | 0.424 | 1.025 | 0.473 |
+All metrics: lower is better. Bold marks the best value per metric.
+
+| Metric (lower is better) | coworktree | incumbent v0.1.1 | Ratio ours/incumbent |
+| --- | --- | --- | --- |
+| Add wall, median | 0.375 s | **0.353 s** | 1.062 |
+| Peak RSS | 11.09 MB | **10.65 MB** | 1.042 |
+| Cold list | **0.150 s** | 0.354 s | 0.424 |
+| Warm list, median | 17.4 ms | **17.0 ms** | 1.025 |
+| `df` delta, median | **0.6 MB** | 1.2 MB | 0.473 |
 
 Disk comparison is inconclusive: the per-run `df` sample ranges overlap
 (ours 557056..1323008 bytes, incumbent 585728..1282048 bytes), so the
