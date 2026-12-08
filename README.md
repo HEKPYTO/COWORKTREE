@@ -47,9 +47,18 @@ git -C ../wt-feature status
 
 ## Results
 
-The controlled benchmark uses paired per-round samples. The protocol,
-sample counts, medians, interquartile ranges, paired ratios, and 95
-percent confidence intervals are in [`bench/README.md`](bench/README.md).
+Paired campaign, 10 rounds per side, lower is better. Bold marks a
+paired ratio whose 95% CI upper bound is below 1.0. Peak RSS is parity:
+its CI crosses 1.0. Loaded host, not a quiesced machine. Full protocol,
+absolute medians with IQR, and exact CIs: [`bench/README.md`](bench/README.md).
+
+| Metric | Ours median | Oracle median | Paired ratio [95% CI] | W/T/L |
+| --- | --- | --- | --- | --- |
+| Add wall (s) | 0.2115 | 0.2566 | **0.825 [0.801, 0.858]** | 9/0/1 |
+| Peak RSS (bytes) | 10420224 | 10805248 | 0.956 [0.943, 1.008] | 7/0/3 |
+| Cold list (s) | 0.009314 | 0.013744 | **0.671 [0.613, 0.695]** | 10/0/0 |
+| Warm list (s) | 0.008728 | 0.013615 | **0.637 [0.631, 0.649]** | 10/0/0 |
+| Disk df delta (bytes) | 1208320 | 1368064 | **0.877 [0.846, 0.906]** | 10/0/0 |
 
 ## Development
 
