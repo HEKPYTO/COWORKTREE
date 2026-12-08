@@ -59,7 +59,10 @@ func TestFormatReport(t *testing.T) {
 		"Payload support:",
 		"Regenerate:",
 		"go run ./bench -runs=10 -warmup=2",
-		"Verdict: inconclusive",
+		"Disk claim: pass (ours median df 1.5 MB vs native 41.0 MB, 96.3% lower).",
+		"Time claim: inconclusive (ranges overlap native; ours median 0.300s vs native 0.200s).",
+		"41.0 (40.0-42.0)",
+		"Speed caveat: no limiter profile recorded",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("report missing %q\n%s", want, text)
@@ -72,6 +75,24 @@ func TestFormatReport(t *testing.T) {
 	scoped := FormatReport(report)
 	if !strings.Contains(scoped, "Scope note: payload placement differs by side") {
 		t.Fatalf("scoped report missing scope note\n%s", scoped)
+	}
+	fast := sampleReport()
+	fast.Sides[1].Samples = []RunSample{
+		{Seconds: 50 * time.Millisecond, DFBytes: 1048576, Tracked: 300, StatusClean: true, WorkOK: true},
+		{Seconds: 60 * time.Millisecond, DFBytes: 2 * 1048576, Tracked: 300, StatusClean: true, WorkOK: true},
+	}
+	fastText := FormatReport(fast)
+	if !strings.Contains(fastText, "Time claim: pass (ours median 0.055s vs native 0.200s).") {
+		t.Fatalf("fast report missing time pass\n%s", fastText)
+	}
+	broken := sampleReport()
+	broken.Sides[1].Errors = 1
+	brokenText := FormatReport(broken)
+	if !strings.Contains(brokenText, "Disk claim: fail (our error count is above zero).") {
+		t.Fatalf("broken report missing disk fail\n%s", brokenText)
+	}
+	if !strings.Contains(brokenText, "Time claim: fail (our error count is above zero).") {
+		t.Fatalf("broken report missing time fail\n%s", brokenText)
 	}
 	if strings.Contains(text, "| ours | /tmp/git-coworktree-test/git-coworktree | 0.300 |") == false {
 		t.Fatalf("ours median missing\n%s", text)
