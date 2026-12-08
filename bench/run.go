@@ -206,6 +206,20 @@ func hashTreeEqual(srcDir, dstDir string) bool {
 	return equal && err == nil
 }
 
+// roundOrder returns items in original order on even rounds and reversed
+// on odd rounds, so side order counterbalances across rounds (ABAB...).
+func roundOrder[T any](items []T, round int) []T {
+	out := make([]T, len(items))
+	if round%2 == 0 {
+		copy(out, items)
+		return out
+	}
+	for i, v := range items {
+		out[len(items)-1-i] = v
+	}
+	return out
+}
+
 func collectRuns(src string, cfg FixtureConfig, sides []SideResult, ours string, oracle string, warmup int, runs int, tmpRoot string) []SideResult {
 	results := make([]SideResult, len(sides))
 	copy(results, sides)
@@ -265,7 +279,7 @@ func collectRuns(src string, cfg FixtureConfig, sides []SideResult, ours string,
 		cleanupWorktree(src, dest, branch)
 	}
 	for w := range make([]struct{}, warmup) {
-		for _, side := range active {
+		for _, side := range roundOrder(active, w) {
 			runOnce(side, "w", w, false)
 		}
 	}
@@ -273,7 +287,7 @@ func collectRuns(src string, cfg FixtureConfig, sides []SideResult, ours string,
 		results[i].StatusClean = false
 	}
 	for r := range make([]struct{}, runs) {
-		for _, side := range active {
+		for _, side := range roundOrder(active, r) {
 			runOnce(side, "r", r, true)
 		}
 	}
