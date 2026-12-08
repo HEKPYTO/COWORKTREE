@@ -280,3 +280,22 @@ func TestAddUnlockFailureIsFatal(t *testing.T) {
 		t.Fatalf("branch left behind: %q", out)
 	}
 }
+
+func TestCleanupPrunesStaleAdminEntry(t *testing.T) {
+	repo := makeRepo(t)
+	dst := filepath.Join(t.TempDir(), "wt-stale")
+	runGit(t, repo, "worktree", "add", "--detach", dst, "HEAD")
+	if err := os.RemoveAll(dst); err != nil {
+		t.Fatal(err)
+	}
+	cleanup(context.Background(), gitx.New(repo), dst, nil, true)
+	entries, err := os.ReadDir(filepath.Join(repo, ".git", "worktrees"))
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.Name() == "wt-stale" {
+			t.Fatal("stale worktree admin entry left behind")
+		}
+	}
+}
