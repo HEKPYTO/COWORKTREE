@@ -280,7 +280,7 @@ func TestCompletionBehavioralBashAndZsh(t *testing.T) {
 		if err := os.WriteFile(script, []byte(out), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		harness := "_describe() { print -l -- \"describe:$*\"; }\n_arguments() { print -l -- \"arguments:$*\"; }\n_values() { print -l -- \"values:$*\"; }\nsource '" + script + "'\nwords=(git-coworktree add --st); CURRENT=3; _git_coworktree\nwords=(git coworktree ''); CURRENT=3; _git_coworktree\n"
+		harness := "_describe() { print -l -- \"describe:$*\"; }\n_arguments() { print -l -- \"arguments:$*\"; }\n_values() { print -l -- \"values:$*\"; }\nsource '" + script + "'\nwords=(git-coworktree add --st); CURRENT=3; _git-coworktree\nwords=(git coworktree ''); CURRENT=3; _git-coworktree\n"
 		got := run(t, t.TempDir(), "zsh", "-c", harness)
 		if !strings.Contains(got, "arguments:") || !strings.Contains(got, "--strict") {
 			t.Fatalf("zsh direct add missing arguments, got %q", got)
