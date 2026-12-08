@@ -270,7 +270,7 @@ func parentDirs(rel string, top string, out map[string]bool) {
 	out[top] = true
 }
 
-func placeTop(ctx context.Context, eng engine.Engine, sourceRoot string, stagedTop string, top string, rels []string, groups map[string]string, groupModes map[string]engine.Mode, log io.Writer) (topResult, error) {
+func placeTop(ctx context.Context, eng engine.Engine, sourceRoot string, stagedTop string, top string, rels []string, groups map[string]string, groupModes map[string]engine.Mode, selectedCount int, log io.Writer) (topResult, error) {
 	res := topResult{mode: engine.Reflinked}
 	srcTop := filepath.Join(sourceRoot, filepath.FromSlash(top))
 	topInfo, err := os.Lstat(srcTop)
@@ -311,7 +311,7 @@ func placeTop(ctx context.Context, eng engine.Engine, sourceRoot string, stagedT
 		res.absent = true
 		return res, nil
 	}
-	fastRes, fastOK, fastErr := tryDirClone(ctx, eng, sourceRoot, stagedTop, top, rels, groups, groupModes)
+	fastRes, fastOK, fastErr := tryDirClone(ctx, eng, sourceRoot, stagedTop, top, rels, groups, groupModes, selectedCount)
 	if fastErr != nil {
 		return res, fastErr
 	}
@@ -565,7 +565,7 @@ func Place(ctx context.Context, repo gitx.Repo, opts Options) (Result, error) {
 			}
 			continue
 		}
-		tr, err := placeTop(ctx, eng, opts.SourceRoot, stagedTop, top, cloneRels, groups, groupModes, log)
+		tr, err := placeTop(ctx, eng, opts.SourceRoot, stagedTop, top, cloneRels, groups, groupModes, len(selected), log)
 		res.Skipped += tr.special
 		if err != nil {
 			os.RemoveAll(stagedTop)
@@ -638,7 +638,7 @@ func stagedJoin(stagedTop, top, rel string) string {
 	return filepath.Join(stagedTop, filepath.FromSlash(sub))
 }
 
-func qualifyDirClone(ctx context.Context, eng engine.Engine, sourceRoot, top string, rels []string, groups map[string]string) (bool, int, int64, map[string][]string, error) {
+func qualifyDirCloneParallel(ctx context.Context, eng engine.Engine, sourceRoot, top string, rels []string, groups map[string]string) (bool, int, int64, map[string][]string, error) {
 	expected := make(map[string]bool, len(rels))
 	for _, rel := range rels {
 		expected[rel] = true
@@ -769,9 +769,102 @@ func qualifyDirClone(ctx context.Context, eng engine.Engine, sourceRoot, top str
 	return true, files, total, hard, nil
 }
 
+const parallelQualifyRelLimit = 10000
+
+func parallelQualifyForRels(rels int) bool {
+	return rels > parallelQualifyRelLimit
+}
+
+func qualifyDirCloneSequential(ctx context.Context, eng engine.Engine, sourceRoot, top string, rels []string, groups map[string]string) (bool, int, int64, map[string][]string, error) {
+	expected := make(map[string]bool, len(rels))
+	for _, rel := range rels {
+		expected[rel] = true
+	}
+	matched := 0
+	dirs := map[string]bool{}
+	hard := map[string][]string{}
+	files := 0
+	var total int64
+	srcTop := filepath.Join(sourceRoot, filepath.FromSlash(top))
+	walkErr := filepath.WalkDir(srcTop, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return errDirCloneDisqualified
+		}
+		if cerr := ctx.Err(); cerr != nil {
+			return cerr
+		}
+		if !strings.HasPrefix(path, srcTop) {
+			return errDirCloneDisqualified
+		}
+		slash := top + filepath.ToSlash(strings.TrimPrefix(path, srcTop))
+		if d.IsDir() {
+			dirs[slash] = true
+			return nil
+		}
+		if !expected[slash] {
+			return errDirCloneDisqualified
+		}
+		if d.Type()&fs.ModeSymlink != 0 && symlinkUnsafe(sourceRoot, path) != "" {
+			return errDirCloneDisqualified
+		}
+		info, ierr := d.Info()
+		if ierr != nil {
+			return errDirCloneDisqualified
+		}
+		matched++
+		if info.Mode().IsRegular() {
+			files++
+			total += info.Size()
+			if id, links, ok := engine.HardlinkID(eng, path, info); ok {
+				if links > 1 {
+					if _, exists := groups[id]; exists {
+						return errDirCloneDisqualified
+					}
+					hard[id] = append(hard[id], slash)
+				}
+			}
+			return nil
+		}
+		if info.Mode()&fs.ModeSymlink != 0 {
+			return nil
+		}
+		return errDirCloneDisqualified
+	})
+	if walkErr != nil {
+		if errors.Is(walkErr, errDirCloneDisqualified) {
+			return false, 0, 0, nil, nil
+		}
+		return false, 0, 0, nil, walkErr
+	}
+	if matched != len(expected) {
+		return false, 0, 0, nil, nil
+	}
+	parents := map[string]bool{top: true}
+	for rel := range expected {
+		dir := rel
+		for {
+			i := strings.LastIndex(dir, "/")
+			if i == -1 {
+				break
+			}
+			dir = dir[:i]
+			parents[dir] = true
+			if dir == top {
+				break
+			}
+		}
+	}
+	for dir := range dirs {
+		if !parents[dir] {
+			return false, 0, 0, nil, nil
+		}
+	}
+	return true, files, total, hard, nil
+}
+
 var cloneDirModeFn = engine.CloneDirMode
 
-func tryDirClone(ctx context.Context, eng engine.Engine, sourceRoot, stagedTop, top string, rels []string, groups map[string]string, groupModes map[string]engine.Mode) (topResult, bool, error) {
+func tryDirClone(ctx context.Context, eng engine.Engine, sourceRoot, stagedTop, top string, rels []string, groups map[string]string, groupModes map[string]engine.Mode, selectedCount int) (topResult, bool, error) {
 	res := topResult{mode: engine.Reflinked}
 	if !engine.SupportsDirClone(eng) {
 		return res, false, nil
@@ -786,7 +879,11 @@ func tryDirClone(ctx context.Context, eng engine.Engine, sourceRoot, stagedTop, 
 		mode, err := cloneDirModeFn(eng, srcTop, stagedTop)
 		cloneCh <- cloneResult{mode: mode, err: err}
 	}()
-	qualified, files, total, hard, err := qualifyDirClone(ctx, eng, sourceRoot, top, rels, groups)
+	qualify := qualifyDirCloneParallel
+	if !parallelQualifyForRels(selectedCount) {
+		qualify = qualifyDirCloneSequential
+	}
+	qualified, files, total, hard, err := qualify(ctx, eng, sourceRoot, top, rels, groups)
 	cloned := <-cloneCh
 	if err != nil {
 		_ = os.RemoveAll(stagedTop)

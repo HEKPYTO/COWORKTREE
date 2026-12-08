@@ -729,7 +729,7 @@ func TestQualifyDirCloneHardlinksAndSymlinks(t *testing.T) {
 		"payload/c.dat",
 		"payload/link",
 	}
-	qualified, files, total, hard, err := qualifyDirClone(context.Background(), engine.New(), srcRoot, top, rels, map[string]string{})
+	qualified, files, total, hard, err := qualifyDirCloneParallel(context.Background(), engine.New(), srcRoot, top, rels, map[string]string{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -882,7 +882,7 @@ func TestQualifyDirCloneRejectsEscapingSymlink(t *testing.T) {
 		t.Fatal(err)
 	}
 	rels := []string{"payload/escape", "payload/safe.dat"}
-	ok, _, _, _, err := qualifyDirClone(context.Background(), engine.New(), src, top, rels, map[string]string{})
+	ok, _, _, _, err := qualifyDirCloneParallel(context.Background(), engine.New(), src, top, rels, map[string]string{})
 	if err != nil {
 		t.Fatal(err)
 	}
