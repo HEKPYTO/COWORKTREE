@@ -182,6 +182,22 @@ if ($smokeExit -ne 0) {
   Detach-Vhd
   Fail "smoke on ReFS failed exit=$smokeExit"
 }
-Log "PASS refs: reflink seed on ReFS volume letter=$letter method=$method clean status list identical remove ok"
+$env:SMOKE_WORK = ($letter + ':/adversarial-work')
+Log ("windows-ntfs on ReFS work parent: " + $env:SMOKE_WORK)
+$ntfsOut = & $bash -lc ("cd '" + $wsUnix.Trim() + "' && bash .github/scripts/windows-ntfs.sh") 2>&1 | Tee-Object -FilePath $result -Append
+$ntfsExit = $LASTEXITCODE
+Log ("windows-ntfs on ReFS exit: " + $ntfsExit)
+if ($ntfsExit -ne 0) {
+  Detach-Vhd
+  Fail ("windows-ntfs cases on ReFS failed exit=" + $ntfsExit)
+}
+foreach ($caseName in @('reparse-junction', 'case-collision', 'symlink-policy', 'longpath-deep')) {
+  $marker = "CASE {0}: PASS" -f $caseName
+  if (-not ($ntfsOut -match [regex]::Escape($marker))) {
+    Detach-Vhd
+    Fail ("missing PASS line for " + $caseName + " on ReFS")
+  }
+}
+Log "PASS refs: reflink seed on ReFS volume letter=$letter method=$method clean status list identical remove ok; adversarial cases PASS"
 Detach-Vhd
 exit 0

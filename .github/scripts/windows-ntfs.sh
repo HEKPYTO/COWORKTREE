@@ -86,6 +86,70 @@ $i = Get-Item -LiteralPath $Path -ErrorAction SilentlyContinue
 if (-not $i) { Write-Output "missing"; exit 0 }
 if ($i.LinkType) { Write-Output ("link:" + $i.LinkType + ":" + $i.Target) } else { Write-Output "file" }
 PS_EOF
+cat >"$ps_dir/env-info.ps1" <<'PS_EOF'
+param()
+$id = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+$p = New-Object Security.Principal.WindowsPrincipal($id)
+Write-Output ("user=" + $id.Name + " isAdmin=" + $p.IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator))
+$cv = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction SilentlyContinue
+if ($cv) {
+  Write-Output ("build=" + $cv.CurrentBuild + "." + $cv.UBR + " display=" + $cv.DisplayVersion + " product=" + $cv.ProductName)
+} else {
+  Write-Output "build=unavailable"
+}
+Write-Output ("os=" + [Environment]::OSVersion.VersionString)
+$privs = & whoami.exe /priv 2>&1
+foreach ($line in $privs) {
+  if ($line -match 'SeCreateSymbolicLinkPrivilege|SeDebugPrivilege|SeBackupPrivilege|SeRestorePrivilege|SeTakeOwnershipPrivilege') {
+    Write-Output ("priv=" + $line.Trim())
+  }
+}
+PS_EOF
+cat >"$ps_dir/mkjunction.ps1" <<'PS_EOF'
+param([string]$Path, [string]$Target)
+$ErrorActionPreference = 'Stop'
+if (-not [System.IO.Directory]::Exists($Target)) {
+  throw "junction target is not a directory: $Target"
+}
+if (Test-Path -LiteralPath $Path) {
+  throw "junction path already exists: $Path"
+}
+$i = New-Item -ItemType Junction -Path $Path -Target $Target -ErrorAction Stop
+Write-Output ("junction:" + $i.Target)
+PS_EOF
+cat >"$ps_dir/reparse-info.ps1" <<'PS_EOF'
+param([string]$Path)
+$i = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+if (-not $i) { Write-Output "missing"; return }
+$attrs = [System.IO.File]::GetAttributes($Path)
+if (($attrs -band [System.IO.FileAttributes]::ReparsePoint) -ne 0 -or $i.LinkType) {
+  Write-Output ("reparse:" + [string]$i.LinkType + ":" + [string]$i.Target)
+} elseif ($i.PSIsContainer) {
+  Write-Output "dir"
+} else {
+  Write-Output "file"
+}
+PS_EOF
+cat >"$ps_dir/exact-names.ps1" <<'PS_EOF'
+param([string]$Path)
+$ErrorActionPreference = 'Stop'
+foreach ($entry in [System.IO.Directory]::GetFileSystemEntries($Path)) {
+  Write-Output ([System.IO.Path]::GetFileName($entry))
+}
+PS_EOF
+cat >"$ps_dir/exists-long.ps1" <<'PS_EOF'
+param([string]$Path)
+$p = $Path
+while ($p.StartsWith('\\?\')) { $p = $p.Substring(4) }
+$full = '\\?\' + $p
+if ([System.IO.Directory]::Exists($full)) {
+  Write-Output "dir"
+} elseif ([System.IO.File]::Exists($full)) {
+  Write-Output "file"
+} else {
+  Write-Output "missing"
+}
+PS_EOF
 pass_case() {
   echo "CASE $case_name: PASS $*"
 }
@@ -162,6 +226,8 @@ echo "git: $(git --version 2>&1)"
 echo "os: $(powershell.exe -NoProfile -Command '[Environment]::OSVersion.VersionString' 2>&1)"
 letter="$(printf '%s' "$(winpath "$work_parent")" | cut -c1)"
 echo "work volume drive=$letter fs=$(powershell.exe -NoProfile -Command "(Get-Volume -DriveLetter '$letter' -ErrorAction SilentlyContinue).FileSystemType" 2>&1)"
+echo "windows environment:"
+run_ps "$ps_dir/env-info.ps1"
 echo "binary: $bin"
 case_name=longpath
 case_failed=0
@@ -418,6 +484,221 @@ if init_repo "$case_repo"; then
       else
         cat "$work_parent/case-mv.err"
         fail_case "git mv -f case-only rename failed"
+      fi
+    fi
+  fi
+else
+  fail_case "cannot init repo"
+fi
+case_name=reparse-junction
+case_failed=0
+rj_repo="$work_parent/reparse-junction/repo"
+rj_wt="$work_parent/reparse-junction/wt-junction"
+rj_outside="$work_parent/reparse-junction/outside"
+rj_payload="$rj_repo/payload"
+if init_repo "$rj_repo"; then
+  mkdir -p "$rj_outside" "$rj_payload" || fail_case "cannot create junction fixture directories"
+  printf 'outside-secret\n' >"$rj_outside/canary.txt"
+  printf 'inside\n' >"$rj_payload/inside.txt"
+  printf 'payload/\n' >"$rj_repo/.gitignore"
+  printf 'payload/\n' >"$rj_repo/.worktreeinclude"
+  printf 'tracked\n' >"$rj_repo/tracked.txt"
+  git -C "$rj_repo" add .gitignore .worktreeinclude tracked.txt &&
+    git -C "$rj_repo" commit -q -m init || fail_case "junction fixture commit failed"
+  junction_out="$(run_ps "$ps_dir/mkjunction.ps1" "$(winpath "$rj_payload/escape")" "$(winpath "$rj_outside")" 2>&1)"
+  echo "reparse-junction source junction: $junction_out"
+  case "$junction_out" in
+    junction:*) ;;
+    *) fail_case "cannot create junction fixture: $junction_out" ;;
+  esac
+  if [ "$case_failed" = 0 ]; then
+    source_info="$(run_ps "$ps_dir/reparse-info.ps1" "$(winpath "$rj_payload/escape")" 2>&1)"
+    echo "reparse-junction source info: $source_info"
+    case "$source_info" in
+      reparse:*) ;;
+      *) fail_case "junction fixture is not a reparse point: $source_info" ;;
+    esac
+  fi
+  if [ "$case_failed" = 0 ]; then
+    run_add "$rj_repo" "$rj_wt" junctionsmoke
+    if [ "$ADD_EXIT" -eq 0 ]; then
+      dest_info="$(run_ps "$ps_dir/reparse-info.ps1" "$(winpath "$rj_wt/payload/escape")" 2>&1)"
+      echo "reparse-junction dest info: $dest_info"
+      if [ "$(cat "$rj_wt/payload/inside.txt" 2>/dev/null)" != inside ]; then
+        fail_case "success but payload file missing in dest"
+      elif [ -e "$rj_wt/payload/escape/canary.txt" ]; then
+        fail_case "dest contains outside-tree canary: junction was followed"
+      elif [ "$dest_info" != dir ]; then
+        fail_case "dest junction path is not a real directory: $dest_info"
+      elif ! check_clean "$rj_wt"; then
+        fail_case "dest status not clean"
+      else
+        pass_case "success, real dest directory, no outside canary, stdout=$ADD_OUT"
+      fi
+    elif refused_clean "$rj_repo" "$rj_wt"; then
+      pass_case "correct refusal exit=$ADD_EXIT stdout=$ADD_OUT"
+    else
+      fail_case "unexpected outcome exit=$ADD_EXIT stdout=$ADD_OUT"
+    fi
+  fi
+else
+  fail_case "cannot init repo"
+fi
+case_name=case-collision
+case_failed=0
+cc_repo="$work_parent/case-collision/repo"
+cc_wt="$work_parent/case-collision/wt-case"
+if init_repo "$cc_repo"; then
+  printf 'UPPERDATA\n' >"$cc_repo/Case.txt"
+  git -C "$cc_repo" add . && git -C "$cc_repo" commit -q -m upper || fail_case "uppercase fixture commit failed"
+  blob="$(printf 'LOWERDATA\n' | git -C "$cc_repo" hash-object -w --stdin)"
+  git -C "$cc_repo" update-index --add --cacheinfo "100644,$blob,case.txt" &&
+    git -C "$cc_repo" commit -q -m lower || fail_case "cannot track case-only collision in index"
+  entries="$(git -C "$cc_repo" ls-files --stage | grep -E '[[:space:]](Case|case)\.txt$')"
+  echo "case-collision index entries:"
+  echo "$entries"
+  entry_count="$(printf '%s\n' "$entries" | grep -c '100644 ' || true)"
+  if [ "$entry_count" -ne 2 ] || ! printf '%s\n' "$entries" | grep -q 'Case.txt$' ||
+     ! printf '%s\n' "$entries" | grep -q 'case.txt$'; then
+    fail_case "fixture index does not hold both exact case variants"
+  fi
+  echo "case-collision source status: $(git -C "$cc_repo" status --porcelain 2>&1)"
+  if [ "$case_failed" = 0 ]; then
+    run_add "$cc_repo" "$cc_wt" collision
+    entries_after="$(git -C "$cc_repo" ls-files --stage | grep -E '[[:space:]](Case|case)\.txt$')"
+    if [ "$ADD_EXIT" -eq 0 ]; then
+      names="$(run_ps "$ps_dir/exact-names.ps1" "$(winpath "$cc_wt")" 2>&1)"
+      upper_content="$(cat "$cc_wt/Case.txt" 2>/dev/null || true)"
+      lower_content="$(cat "$cc_wt/case.txt" 2>/dev/null || true)"
+      echo "case-collision dest exact names: $names"
+      echo "case-collision dest contents: Case.txt=$upper_content case.txt=$lower_content"
+      echo "case-collision dest status: $(git -C "$cc_wt" status --porcelain 2>&1)"
+      if ! printf '%s\n' "$names" | grep -qx 'Case.txt' ||
+         ! printf '%s\n' "$names" | grep -qx 'case.txt' ||
+         [ "$upper_content" != UPPERDATA ] || [ "$lower_content" != LOWERDATA ] ||
+         [ "$entries_after" != "$entries" ] || ! check_clean "$cc_wt"; then
+        fail_case "success lost a case variant or left dest dirty, stdout=$ADD_OUT"
+      else
+        pass_case "success, both exact tracked files present, stdout=$ADD_OUT"
+      fi
+    else
+      case "$ADD_OUT" in
+        *"(refused)"*) ;;
+        *) fail_case "non-zero exit without clean refusal: $ADD_OUT" ;;
+      esac
+      if is_registered "$cc_repo" "$cc_wt"; then
+        fail_case "refused add registered the worktree"
+      fi
+      if [ "$entries_after" != "$entries" ]; then
+        fail_case "refused add changed the tracked case variants"
+      fi
+      if [ "$(cat "$cc_repo/Case.txt" 2>/dev/null)" != UPPERDATA ]; then
+        fail_case "refused add changed source file contents"
+      fi
+      if [ -e "$cc_wt" ] && { [ -f "$cc_wt/.git" ] || [ -d "$cc_wt/.git" ]; }; then
+        echo "case-collision dest status after refusal: $(git -C "$cc_wt" status --porcelain 2>&1)"
+        check_clean "$cc_wt" || fail_case "dest status not clean after refusal"
+      else
+        echo "case-collision dest absent or unregistered after refusal"
+      fi
+      if [ "$case_failed" = 0 ]; then
+        pass_case "correct refusal exit=$ADD_EXIT stdout=$ADD_OUT"
+      fi
+    fi
+  fi
+else
+  fail_case "cannot init repo"
+fi
+case_name=symlink-policy
+case_failed=0
+sp_repo="$work_parent/symlink-policy/repo"
+sp_wt="$work_parent/symlink-policy/wt-symlink"
+if init_repo "$sp_repo"; then
+  git -C "$sp_repo" config core.symlinks false
+  printf 'targetdata\n' >"$sp_repo/target.txt"
+  git -C "$sp_repo" add target.txt && git -C "$sp_repo" commit -q -m target || fail_case "target fixture commit failed"
+  blob="$(printf 'target.txt' | git -C "$sp_repo" hash-object -w --stdin)"
+  git -C "$sp_repo" update-index --add --cacheinfo "120000,$blob,link.txt" &&
+    git -C "$sp_repo" commit -q -m addlink &&
+    git -C "$sp_repo" reset --hard -q HEAD || fail_case "tracked symlink fixture failed"
+  echo "symlink-policy core.symlinks=$(git -C "$sp_repo" config core.symlinks)"
+  source_link="$(run_ps "$ps_dir/linkinfo.ps1" "$(winpath "$sp_repo/link.txt")" 2>&1)"
+  echo "symlink-policy source linkinfo: $source_link"
+  if [ "$source_link" != file ] || [ "$(cat "$sp_repo/link.txt" 2>/dev/null)" != target.txt ]; then
+    fail_case "core.symlinks=false source is not a regular file with link text: $source_link"
+  else
+    run_add "$sp_repo" "$sp_wt" symlinks
+    if [ "$ADD_EXIT" -eq 0 ]; then
+      dest_link="$(run_ps "$ps_dir/linkinfo.ps1" "$(winpath "$sp_wt/link.txt")" 2>&1)"
+      echo "symlink-policy dest linkinfo: $dest_link"
+      if [ "$dest_link" != file ] ||
+         [ "$(cat "$sp_wt/link.txt" 2>/dev/null)" != target.txt ] ||
+         [ "$(cat "$sp_wt/target.txt" 2>/dev/null)" != targetdata ] ||
+         ! check_clean "$sp_wt"; then
+        fail_case "success but symlink policy not preserved: linkinfo=$dest_link stdout=$ADD_OUT"
+      else
+        pass_case "success, regular file with link text, stdout=$ADD_OUT"
+      fi
+    elif refused_clean "$sp_repo" "$sp_wt"; then
+      pass_case "correct refusal exit=$ADD_EXIT stdout=$ADD_OUT"
+    else
+      fail_case "unexpected outcome exit=$ADD_EXIT stdout=$ADD_OUT"
+    fi
+  fi
+else
+  fail_case "cannot init repo"
+fi
+case_name=longpath-deep
+case_failed=0
+lp2_repo="$work_parent/longpath-deep/repo"
+lp2_wt="$work_parent/longpath-deep/wt-deep"
+rel2=""
+i=1
+while [ "$i" -le 9 ]; do
+  rel2="${rel2}bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb$(printf '%02d' "$i")/"
+  i=$((i + 1))
+done
+lp2_file="$lp2_repo/${rel2}deep2.txt"
+lp2_dest_dir="$lp2_wt/${rel2}"
+lp2_dest_file="$lp2_dest_dir/deep2.txt"
+if init_repo "$lp2_repo"; then
+  mkdir_out="$(run_ps "$ps_dir/mkdir-long.ps1" "$(winpath "$lp2_repo/$rel2")")"
+  echo "longpath-deep mkdir-long: $mkdir_out"
+  len_src=${#lp2_file}
+  len_dest=${#lp2_dest_file}
+  echo "longpath-deep fixture file path len=$len_src dest len=$len_dest"
+  if [ "$mkdir_out" != ok ]; then
+    fail_case "cannot create deep directory path via PowerShell"
+  elif [ "$len_src" -le 260 ] || [ "$len_dest" -le 260 ]; then
+    fail_case "fixture path length not over 260"
+  else
+    write_out="$(run_ps "$ps_dir/write-long.ps1" "$(winpath "$lp2_file")" deep2)"
+    echo "longpath-deep write-long: $write_out"
+    if [ "$write_out" != ok ]; then
+      fail_case "cannot write deep fixture file via PowerShell"
+    else
+      git -C "$lp2_repo" add -- "$lp2_file" &&
+        git -C "$lp2_repo" commit -q -m init || fail_case "deep fixture commit failed"
+      if [ "$case_failed" = 0 ]; then
+        run_add "$lp2_repo" "$lp2_wt" deepsmoke
+        if [ "$ADD_EXIT" -eq 0 ]; then
+          dest_dir_kind="$(run_ps "$ps_dir/exists-long.ps1" "$(winpath "$lp2_dest_dir")" 2>&1)"
+          dest_file_kind="$(run_ps "$ps_dir/exists-long.ps1" "$(winpath "$lp2_dest_file")" 2>&1)"
+          echo "longpath-deep dest dir=$dest_dir_kind file=$dest_file_kind"
+          if [ "$dest_dir_kind" != dir ] || [ "$dest_file_kind" != file ]; then
+            fail_case "deep directory or file missing in dest"
+          elif [ "$(cat "$lp2_dest_file" 2>/dev/null)" != deep2 ]; then
+            fail_case "deep dest file content mismatch"
+          elif ! check_clean "$lp2_wt"; then
+            fail_case "dest status not clean"
+          else
+            pass_case "success deep directory and file verified, stdout=$ADD_OUT"
+          fi
+        elif refused_clean "$lp2_repo" "$lp2_wt"; then
+          pass_case "correct refusal exit=$ADD_EXIT stdout=$ADD_OUT"
+        else
+          fail_case "unexpected outcome exit=$ADD_EXIT stdout=$ADD_OUT"
+        fi
       fi
     fi
   fi
