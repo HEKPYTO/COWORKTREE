@@ -80,6 +80,7 @@ Use plain `git worktree list` for read-only inspection.
 | `git coworktree lock` / `unlock` | Manage worktree locks |
 | `git coworktree move` / `repair` | Move or repair a worktree |
 | `git coworktree doctor [path]` | Report git version, source/destination filesystems, probe result, and strict state |
+| `git coworktree version` | Print `git-coworktree VERSION (COMMIT)`; a release build prints the tag version and short commit, a source build prints `dev (dev)` |
 | `git coworktree completion bash\|zsh\|fish` | Print a shell completion script; see root README for install |
 | `git coworktree add --strict ...` | Refuse when the destination cannot reflink or the source has immutable entries or owner-unwritable directories |
 
@@ -177,5 +178,12 @@ git coworktree list
 ```
 
 On Windows the binary is `git-coworktree.exe`; add its directory to
-`PATH`. The same commands work from any repository on macOS, Linux, and
-Windows.
+`PATH`. Requirements: Git 2.36 or newer, a clean source tree, and
+macOS, Linux, or Windows. Go 1.27 is required only to build from
+source. Or install the prebuilt v0.1.0 asset for your platform
+(`git-coworktree_0.1.0_darwin_arm64.tar.gz`,
+`git-coworktree_0.1.0_linux_amd64.tar.gz`, or
+`git-coworktree_0.1.0_windows_amd64.zip`), verify it against
+`git-coworktree_0.1.0_checksums.txt`, and put the binary on `PATH`.
+Unsupported destinations refuse in strict mode and fall back to a
+labelled full copy otherwise; run `git coworktree doctor` to check.
