@@ -196,7 +196,7 @@ jobs:
         run: |
           for f in $(git ls-files '*.md'); do
             case "$(basename "$f")" in
-              README.md|SKILL.md) ;;
+              README.md) ;;
               *) echo "forbidden markdown: $f"; exit 1 ;;
             esac
           done
