@@ -13,8 +13,6 @@ import (
 	"time"
 )
 
-var errNoFreeBytes = fmt.Errorf("no free bytes in df output")
-
 type RunSample struct {
 	Seconds     time.Duration
 	DFBytes     int64

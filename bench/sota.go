@@ -205,7 +205,7 @@ func sotaMethods(runs, warmup int) map[string]string {
 		"peak_rss":    rssMethodText(),
 		"cold_start":  "first `git coworktree list` per side in a fresh generated fixture repo, PATH staged with that side as git-coworktree; wall includes git spawning coworktree; list_seconds[0]; calls interleaved per round with alternating side order",
 		"warm_start":  "median of warm list samples list_seconds[1:10] (calls 2-10) in same fresh repo, interleaved with alternating side order per round",
-		"disk":        "median df delta per timed add run: freeBytes(dest runs dir) before minus after run, existing harness; same fixture both sides; negative median (volume noise) clamped to 0 for ratio only, raw samples recorded",
+		"disk":        "median free-space delta per timed add run: freeBytes(dest runs dir) before minus after run (statfs via internal/disk on unix, GetDiskFreeSpaceEx on windows), existing harness; same fixture both sides; negative median (volume noise) clamped to 0 for ratio only, raw samples recorded",
 		"load":        "loadAverage() parses uptime load averages (unix) before first timed run and after last; windows records unknown",
 		"correctness": "verifyRun per add: git status --porcelain empty, tracked regular count equals fixture tracked, payload regular count equals ExpectedPayloadRegular, sha256 hashTreeEqual of tracked src and payload node_modules against source fixture",
 		"tempdir":     "os.MkdirTemp under TMPDIR (default); set TMPDIR to target APFS volume for APFS runs",

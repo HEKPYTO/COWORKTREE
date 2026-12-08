@@ -7,30 +7,16 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+
+	"coworktree/internal/disk"
 )
 
 func freeBytes(dir string) (int64, error) {
-	out, err := exec.Command("df", "-k", "-P", dir).Output()
+	n, err := disk.Free(dir)
 	if err != nil {
 		return 0, err
 	}
-	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-	if len(lines) == 0 {
-		return 0, errNoFreeBytes
-	}
-	fields := strings.Fields(lines[len(lines)-1])
-	if len(fields) == 0 {
-		return 0, errNoFreeBytes
-	}
-	availIdx := len(fields) - 3
-	if availIdx == 0 {
-		return 0, errNoFreeBytes
-	}
-	kb, err := strconv.ParseInt(fields[availIdx], 10, 64)
-	if err != nil {
-		return 0, err
-	}
-	return kb * 1024, nil
+	return int64(n), nil
 }
 
 func loadAverage() string {
