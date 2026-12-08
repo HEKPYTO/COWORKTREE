@@ -149,6 +149,9 @@ func TestCloneDirQualifiedHardlinkFirstCloneFails(t *testing.T) {
 	if stats.Files != 1 {
 		t.Fatalf("files = %d want 1 (only b.txt cloned fresh)", stats.Files)
 	}
+	if stats.Mode != FullCopy {
+		t.Fatalf("mode = %v want full copy after partial clone error", stats.Mode)
+	}
 	data, err := os.ReadFile(filepath.Join(dstRoot, "b.txt"))
 	if err != nil {
 		t.Fatal(err)
