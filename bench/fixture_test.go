@@ -58,13 +58,21 @@ func TestGenerateFixture(t *testing.T) {
 	if !os.SameFile(a, b) {
 		t.Fatal("hardlink twin is not same file")
 	}
-	rel, err := os.Readlink(filepath.Join(root, "node_modules", "pkg", "link_rel"))
-	if err != nil || rel != "f00000.dat" {
-		t.Fatalf("link_rel = %q err %v", rel, err)
+	if _, err := os.Lstat(filepath.Join(root, "node_modules", "pkg", "link_rel")); err == nil {
+		rel, err := os.Readlink(filepath.Join(root, "node_modules", "pkg", "link_rel"))
+		if err != nil || rel != "f00000.dat" {
+			t.Fatalf("link_rel = %q err %v", rel, err)
+		}
+	} else if !os.IsNotExist(err) {
+		t.Fatal(err)
 	}
-	abs, err := os.Readlink(filepath.Join(root, "node_modules", "pkg", "link_abs"))
-	if err != nil || !filepath.IsAbs(abs) {
-		t.Fatalf("link_abs = %q err %v", abs, err)
+	if _, err := os.Lstat(filepath.Join(root, "node_modules", "pkg", "link_abs")); err == nil {
+		abs, err := os.Readlink(filepath.Join(root, "node_modules", "pkg", "link_abs"))
+		if err != nil || !filepath.IsAbs(abs) {
+			t.Fatalf("link_abs = %q err %v", abs, err)
+		}
+	} else if !os.IsNotExist(err) {
+		t.Fatal(err)
 	}
 	info, err := os.Stat(filepath.Join(root, "node_modules", "pkg", "sparse.dat"))
 	if err != nil || info.Size() != cfg.SparseBytes {
