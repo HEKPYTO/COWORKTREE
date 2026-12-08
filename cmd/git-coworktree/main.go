@@ -1,24 +1,17 @@
 package main
 
 import (
-	"errors"
-	"fmt"
+	"context"
 	"os"
-	"os/exec"
+
+	"coworktree/internal/cli"
 )
 
 func main() {
-	args := append([]string{"worktree"}, os.Args[1:]...)
-	cmd := exec.Command("git", args...)
-	cmd.Stdin = os.Stdin
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
-			os.Exit(exitErr.ExitCode())
-		}
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+	ctx := context.Background()
+	args := os.Args[1:]
+	if cli.NeedsPassthrough(ctx, args) {
+		os.Exit(cli.Passthrough(ctx, args, os.Stdin, os.Stdout, os.Stderr, os.Environ()))
 	}
+	os.Exit(cli.Run(ctx, args, os.Stdin, os.Stdout, os.Stderr))
 }
