@@ -200,7 +200,7 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 		created := newBranches(cctx, srcRepo, beforeBranches, branchesKnown)
 		cancel()
 		cleanup(ctx, srcRepo, dstAbs, created, !dstExisted)
-		return Result{Mode: engine.Refused}, err
+		return Result{Mode: engine.Refused}, addErr
 	}
 	dstRepo := gitx.New(dstAbs)
 	fatal := func(err error) (Result, error) {
