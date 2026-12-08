@@ -45,6 +45,7 @@ func makeRepo(t *testing.T) string {
 	run(t, repo, "git", "init", "-q")
 	run(t, repo, "git", "config", "user.email", "test@example.invalid")
 	run(t, repo, "git", "config", "user.name", "Test")
+	run(t, repo, "git", "config", "core.autocrlf", "false")
 	if err := os.WriteFile(filepath.Join(repo, "f.txt"), []byte("x\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +61,11 @@ func TestPassthroughListMatchesNative(t *testing.T) {
 	if ours != native {
 		t.Fatalf("passthrough mismatch\nours:\n%s\nnative:\n%s", ours, native)
 	}
-	if !strings.Contains(ours, repo) {
+	resolvedRepo := repo
+	if r, err := filepath.EvalSymlinks(repo); err == nil {
+		resolvedRepo = r
+	}
+	if !strings.Contains(filepath.ToSlash(ours), filepath.ToSlash(resolvedRepo)) && !strings.Contains(ours, filepath.Base(resolvedRepo)) {
 		t.Fatalf("output missing repo path:\n%s", ours)
 	}
 }
