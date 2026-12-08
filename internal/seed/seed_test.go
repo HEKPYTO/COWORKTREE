@@ -828,6 +828,7 @@ func makeCleanRepo(t *testing.T) string {
 	runGit(t, dir, "init", "-q")
 	runGit(t, dir, "config", "user.email", "test@example.invalid")
 	runGit(t, dir, "config", "user.name", "Test")
+	runGit(t, dir, "config", "core.autocrlf", "false")
 	writeFile(t, filepath.Join(dir, "tracked.txt"), "tracked\n")
 	writeFile(t, filepath.Join(dir, "sub", "inner.txt"), "inner\n")
 	writeFile(t, filepath.Join(dir, "exec.sh"), "#!/bin/sh\necho hi\n")
