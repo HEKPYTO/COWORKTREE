@@ -116,14 +116,16 @@ macOS 27, load average 7.50 8.80 8.24 recorded after the runs; the host
 was loaded, not quiesced. Git 2.56.1, Go 1.27.4. Ten alternating runs
 per side after two discarded warmups. This table is a loaded-host baseline, not an isolated measurement.
 
+All metrics: lower is better. Bold marks the best value per metric. Native and copy place tracked files only, so they are not the equal-work comparison.
+
 | Side | Binary and version | Median seconds | Range seconds | df delta MB | Errors | Status clean |
 | --- | --- | --- | --- | --- | --- | --- |
-| native | git 2.56.1 | 0.121 | 0.086-0.155 | 37.7 (37.7-37.8) | 0 | yes |
+| native | git 2.56.1 | **0.121** | 0.086-0.155 | 37.7 (37.7-37.8) | 0 | yes |
 | copy | cp -c -R | 0.163 | 0.147-0.191 | 37.8 (37.8-37.8) | 0 | yes |
 | ours | early | 0.997 | 0.984-1.020 | 1.7 (1.6-1.8) | 0 | yes |
-| oracle | v0.1.1 | 0.330 | 0.298-0.353 | 1.2 (1.2-1.2) | 0 | yes |
+| oracle | v0.1.1 | 0.330 | 0.298-0.353 | **1.2 (1.2-1.2)** | 0 | yes |
 
-Disk claim (ours tracked plus payload vs native tracked-only): pass, 95.5% lower. Time claim vs
+Disk comparison vs native tracked-only: ours uses 95.5% less df; the work differs, so this is not an equal-work claim. Time claim vs
 native: fail, ours is slower. Equal-work claim vs the oracle: ours median
 `df` 1.7 MB vs oracle 1.2 MB (higher), ours median wall 0.997 s vs oracle
 0.330 s (slower), errors 0 on both sides, status clean on both sides.
@@ -172,13 +174,15 @@ The one-minute load stayed above 2 for every smoke; these are
 loaded-host observations.
 Raw results were kept outside git.
 
+All metrics: lower is better. Bold marks the best value per metric. Native places tracked files only.
+
 | Configuration | Ours median seconds | Range seconds | df delta MB | Errors | Status clean | Load 1-min before to after |
 | --- | --- | --- | --- | --- | --- | --- |
 | before (pre-optimization code) | 0.960 | 0.955-0.971 | 1.7 | 0 | yes | 4.23 to 3.88 |
 | index stat patch only | 0.784 | 0.781-0.787 | 1.9 | 0 | yes | 2.63 to 2.46 |
-| both optimizations (ours) | 0.333 | 0.325-0.436 | 1.2 | 0 | yes | 2.48 to 3.40 |
-| oracle (same run as both) | 0.334 | 0.310-0.340 | 1.2 | 0 | yes | same run |
-| native (same run as both) | 0.123 | 0.083-0.135 | 37.7 | 0 | yes | same run |
+| both optimizations (ours) | 0.333 | 0.325-0.436 | **1.2** | 0 | yes | 2.48 to 3.40 |
+| oracle (same run as both) | 0.334 | 0.310-0.340 | **1.2** | 0 | yes | same run |
+| native (same run as both) | **0.123** | 0.083-0.135 | 37.7 | 0 | yes | same run |
 
 Verdicts: the index stat patch improves wall 18% against the before
 smoke on this fixture. The payload directory clone improves wall a
