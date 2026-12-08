@@ -6,9 +6,6 @@ import (
 	"strings"
 )
 
-// FastToplevel finds the worktree top level by walking up for a .git entry.
-// It reports false whenever discovery is ambiguous (environment overrides,
-// bare repositories, unreadable entries); callers fall back to git.
 func FastToplevel(dir string) (string, bool) {
 	if hasGitDiscoveryEnv() {
 		return "", false
@@ -187,9 +184,6 @@ func packedRefOID(dirs []string, ref string) (string, bool) {
 	return "", false
 }
 
-// headOIDFromFS resolves HEAD to an OID from the worktree .git entry,
-// loose refs, and packed-refs. Any ambiguity reports false so callers
-// fall back to git rev-parse.
 func (r Repo) headOIDFromFS() (string, bool) {
 	if r.hasEnvOverride() {
 		return "", false

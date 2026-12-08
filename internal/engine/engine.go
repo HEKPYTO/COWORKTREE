@@ -42,7 +42,6 @@ type Stats struct {
 
 type Engine interface {
 	Probe(dst string) error
-	CloneFile(src, dst string, perm fs.FileMode) error
 	CloneDirQualified(srcRoot, dstRoot string, rels []string) (Stats, error)
 }
 
@@ -157,7 +156,7 @@ func cloneQualified(e Engine, srcRoot, dstRoot string, rels []string) (Stats, er
 		perm     fs.FileMode
 		relIdx   int
 		group    string
-		leader   int // job index of group leader, -1 when ungrouped
+		leader   int
 	}
 	var jobs []job
 	preErr := make([]error, len(rels))

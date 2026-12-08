@@ -30,8 +30,6 @@ var (
 	compareGetProcessMem = comparePsapi.NewProc("GetProcessMemoryInfo")
 	processQueryInfo  = uintptr(0x1000)
 	processVMRead     = uintptr(0x0010)
-	compareEmptyHandle   = uintptr(0)
-	_                 = compareEmptyHandle
 )
 
 type processMemoryCounters struct {

@@ -206,8 +206,6 @@ func hashTreeEqual(srcDir, dstDir string) bool {
 	return equal && err == nil
 }
 
-// roundOrder returns items in original order on even rounds and reversed
-// on odd rounds, so side order counterbalances across rounds (ABAB...).
 func roundOrder[T any](items []T, round int) []T {
 	out := make([]T, len(items))
 	if round%2 == 0 {

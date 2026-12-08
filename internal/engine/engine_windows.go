@@ -75,10 +75,6 @@ func (windowsEngine) Probe(dst string) error {
 	return tryDuplicateExtents(src, filepath.Join(dir, "dst"))
 }
 
-func (e windowsEngine) CloneFile(src, dst string, perm fs.FileMode) error {
-	_, err := e.cloneFileMode(src, dst, perm)
-	return err
-}
 
 func (e windowsEngine) CloneDirQualified(srcRoot, dstRoot string, rels []string) (Stats, error) {
 	return cloneQualified(e, srcRoot, dstRoot, rels)

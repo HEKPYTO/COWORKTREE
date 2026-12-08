@@ -11,9 +11,6 @@ import (
 	"time"
 )
 
-// -compare: equal-work ours-vs-oracle on one fixture. Ratios ours/oracle,
-// lower is better, target max 1.0. Stdout: one number (max ratio).
-// Detail: -json path. Exit 0 pass, 1 fail (ratio>1/correctness), 2 unavailable.
 
 type compareRatios struct {
 	AddWall   *float64 `json:"add_wall"`
@@ -127,8 +124,6 @@ func comparePass(r compareRatios, correctnessOK bool) bool {
 	return ok && correctnessOK && 1.0 >= m
 }
 
-// maxrssToBytes converts ru_maxrss raw units to bytes.
-// Verified on darwin: raw is bytes. Linux: raw is KiB.
 func maxrssToBytes(raw int64, goos string) int64 {
 	if goos == "linux" {
 		return raw * 1024
@@ -161,8 +156,6 @@ func envWithPath(pathVal string) []string {
 	return envWithPathIn(os.Environ(), pathVal)
 }
 
-// envWithPathIn replaces the first PATH entry case-insensitively
-// (Windows commonly stores "Path="), or appends PATH when absent.
 func envWithPathIn(env []string, pathVal string) []string {
 	const prefix = "PATH="
 	for i, e := range env {
