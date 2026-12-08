@@ -8,19 +8,20 @@ import (
 )
 
 type Report struct {
-	Date      string
-	OS        string
-	Machine   string
-	Cores     int
-	Load      string
-	Git       string
-	Go        string
-	FreeStart int64
-	Fixture   FixtureConfig
-	Runs      int
-	Warmup    int
-	Regen     string
-	Sides     []SideResult
+	Date       string
+	OS         string
+	Machine    string
+	Cores      int
+	LoadBefore string
+	LoadAfter  string
+	Git        string
+	Go         string
+	FreeStart  int64
+	Fixture    FixtureConfig
+	Runs       int
+	Warmup     int
+	Regen      string
+	Sides      []SideResult
 }
 
 func medianDuration(samples []RunSample) (time.Duration, bool) {
@@ -199,7 +200,7 @@ func diskClaim(r Report) string {
 	if reduction >= 90 {
 		word = "pass"
 	}
-	return fmt.Sprintf("Disk claim: %s (tracked-only vs native; ours median df %.1f MB vs native %.1f MB, %.1f%% lower).", word, mb(oursDF), mb(nativeDF), reduction)
+	return fmt.Sprintf("Disk claim: %s (ours tracked plus payload vs native tracked-only; ours median df %.1f MB vs native %.1f MB, %.1f%% lower).", word, mb(oursDF), mb(nativeDF), reduction)
 }
 
 func timeClaim(r Report) string {
@@ -260,7 +261,8 @@ func FormatReport(r Report) string {
 	b.WriteString("Claim: our `add` uses at least 90% less `df` bytes than native `git worktree add` at the same commit on the large generated fixture.\n\n")
 	fmt.Fprintf(&b, "Machine: %s\n", r.Machine)
 	fmt.Fprintf(&b, "Core count: %d\n", r.Cores)
-	fmt.Fprintf(&b, "Load average: %s\n", r.Load)
+	fmt.Fprintf(&b, "Load average before timed runs: %s\n", r.LoadBefore)
+	fmt.Fprintf(&b, "Load average after timed runs: %s\n", r.LoadAfter)
 	fmt.Fprintf(&b, "Git: %s\n", r.Git)
 	fmt.Fprintf(&b, "Go: %s\n", r.Go)
 	fmt.Fprintf(&b, "Free bytes at start: %d\n", r.FreeStart)
