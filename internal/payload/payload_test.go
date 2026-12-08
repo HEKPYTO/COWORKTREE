@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"testing"
 
@@ -707,6 +708,52 @@ func TestPlaceCrossTopHardlinkGroup(t *testing.T) {
 		t.Fatalf("source mutated: %q", got)
 	}
 }
+func TestQualifyDirCloneHardlinksAndSymlinks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("hardlink checks require unix")
+	}
+	srcRoot := t.TempDir()
+	top := "payload"
+	payloadDir := filepath.Join(srcRoot, top)
+	writeFile(t, filepath.Join(payloadDir, "a.dat"), "shared\n")
+	if err := os.Link(filepath.Join(payloadDir, "a.dat"), filepath.Join(payloadDir, "b.dat")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(payloadDir, "c.dat"), "other\n")
+	if err := os.Symlink("a.dat", filepath.Join(payloadDir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	rels := []string{
+		"payload/a.dat",
+		"payload/b.dat",
+		"payload/c.dat",
+		"payload/link",
+	}
+	qualified, files, total, hard, err := qualifyDirClone(context.Background(), engine.New(), srcRoot, top, rels, map[string]string{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !qualified {
+		t.Fatal("directory clone disqualified")
+	}
+	if files != 3 {
+		t.Fatalf("files = %d want 3", files)
+	}
+	if total != int64(2*len("shared\n")+len("other\n")) {
+		t.Fatalf("total = %d want %d", total, 2*len("shared\n")+len("other\n"))
+	}
+	if len(hard) != 1 {
+		t.Fatalf("hard groups = %d want 1", len(hard))
+	}
+	for _, members := range hard {
+		sort.Strings(members)
+		want := []string{"payload/a.dat", "payload/b.dat"}
+		if !sameStrings(members, want) {
+			t.Fatalf("hard members = %q want %q", members, want)
+		}
+	}
+}
+
 func stubDirCloneRace(t *testing.T, fn func(src string)) {
 	t.Helper()
 	orig := cloneDirModeFn

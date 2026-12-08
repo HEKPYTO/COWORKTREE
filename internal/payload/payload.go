@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -642,12 +643,17 @@ func qualifyDirClone(ctx context.Context, eng engine.Engine, sourceRoot, top str
 	for _, rel := range rels {
 		expected[rel] = true
 	}
-	matched := 0
 	dirs := map[string]bool{}
 	hard := map[string][]string{}
 	files := 0
 	var total int64
 	srcTop := filepath.Join(sourceRoot, filepath.FromSlash(top))
+	type statJob struct {
+		path  string
+		slash string
+		d     fs.DirEntry
+	}
+	var jobs []statJob
 	walkErr := filepath.WalkDir(srcTop, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return errDirCloneDisqualified
@@ -666,37 +672,76 @@ func qualifyDirClone(ctx context.Context, eng engine.Engine, sourceRoot, top str
 		if !expected[slash] {
 			return errDirCloneDisqualified
 		}
-		info, ierr := d.Info()
-		if ierr != nil {
+		if d.Type()&fs.ModeSymlink != 0 && symlinkUnsafe(sourceRoot, path) != "" {
 			return errDirCloneDisqualified
 		}
-		matched++
-		if info.Mode().IsRegular() {
-			files++
-			total += info.Size()
-			if id, links, ok := engine.HardlinkID(eng, path, info); ok {
-				if links > 1 {
-					if _, exists := groups[id]; exists {
-						return errDirCloneDisqualified
-					}
-					hard[id] = append(hard[id], slash)
-				}
-			}
-			return nil
-		}
-		if info.Mode()&fs.ModeSymlink != 0 {
-			if symlinkUnsafe(sourceRoot, path) != "" {
-				return errDirCloneDisqualified
-			}
-			return nil
-		}
-		return errDirCloneDisqualified
+		jobs = append(jobs, statJob{path: path, slash: slash, d: d})
+		return nil
 	})
 	if walkErr != nil {
 		if errors.Is(walkErr, errDirCloneDisqualified) {
 			return false, 0, 0, nil, nil
 		}
 		return false, 0, 0, nil, walkErr
+	}
+	if len(jobs) != len(expected) {
+		return false, 0, 0, nil, nil
+	}
+	infos := make([]fs.FileInfo, len(jobs))
+	errs := make([]error, len(jobs))
+	workers := runtime.GOMAXPROCS(0) * 2
+	if workers > len(jobs) {
+		workers = len(jobs)
+	}
+	if workers > 0 {
+		ch := make(chan int)
+		var wg sync.WaitGroup
+		for range workers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for idx := range ch {
+					if cerr := ctx.Err(); cerr != nil {
+						errs[idx] = cerr
+						continue
+					}
+					infos[idx], errs[idx] = jobs[idx].d.Info()
+				}
+			}()
+		}
+		for idx := range jobs {
+			ch <- idx
+		}
+		close(ch)
+		wg.Wait()
+	}
+	if cerr := ctx.Err(); cerr != nil {
+		return false, 0, 0, nil, cerr
+	}
+	matched := 0
+	for idx, job := range jobs {
+		if errs[idx] != nil {
+			return false, 0, 0, nil, nil
+		}
+		info := infos[idx]
+		matched++
+		if info.Mode().IsRegular() {
+			files++
+			total += info.Size()
+			if id, links, ok := engine.HardlinkID(eng, job.path, info); ok {
+				if links > 1 {
+					if _, exists := groups[id]; exists {
+						return false, 0, 0, nil, nil
+					}
+					hard[id] = append(hard[id], job.slash)
+				}
+			}
+			continue
+		}
+		if info.Mode()&fs.ModeSymlink != 0 {
+			continue
+		}
+		return false, 0, 0, nil, nil
 	}
 	if matched != len(expected) {
 		return false, 0, 0, nil, nil
@@ -731,20 +776,27 @@ func tryDirClone(ctx context.Context, eng engine.Engine, sourceRoot, stagedTop, 
 	if !engine.SupportsDirClone(eng) {
 		return res, false, nil
 	}
+	srcTop := filepath.Join(sourceRoot, filepath.FromSlash(top))
+	type cloneResult struct {
+		mode engine.Mode
+		err  error
+	}
+	cloneCh := make(chan cloneResult, 1)
+	go func() {
+		mode, err := cloneDirModeFn(eng, srcTop, stagedTop)
+		cloneCh <- cloneResult{mode: mode, err: err}
+	}()
 	qualified, files, total, hard, err := qualifyDirClone(ctx, eng, sourceRoot, top, rels, groups)
+	cloned := <-cloneCh
 	if err != nil {
+		_ = os.RemoveAll(stagedTop)
 		return res, false, err
 	}
-	if !qualified {
-		return res, false, nil
-	}
-	srcTop := filepath.Join(sourceRoot, filepath.FromSlash(top))
-	mode, err := cloneDirModeFn(eng, srcTop, stagedTop)
-	if err != nil {
+	if !qualified || cloned.err != nil {
 		_ = os.RemoveAll(stagedTop)
 		return res, false, nil
 	}
-	res.mode = mode
+	res.mode = cloned.mode
 	if !verifyStagedTree(stagedTop, top, rels) {
 		_ = os.RemoveAll(stagedTop)
 		return res, false, nil
@@ -767,7 +819,7 @@ func tryDirClone(ctx context.Context, eng engine.Engine, sourceRoot, stagedTop, 
 	for id, members := range hard {
 		sort.Strings(members)
 		groups[id] = stagedJoin(stagedTop, top, members[0])
-		groupModes[id] = mode
+		groupModes[id] = cloned.mode
 	}
 	res.files = files
 	res.bytes = total
