@@ -37,6 +37,14 @@ jobs:
         run: |
           set -o pipefail
           bash .github/scripts/smoke.sh 2>&1 | tee smoke.log
+      - name: Soak macOS
+        shell: bash
+        env:
+          ARTIFACT_DIR: ${{ runner.temp }}/soak-artifact
+          SOAK_PROOF: smoke.log
+        run: |
+          set -o pipefail
+          bash .github/scripts/soak.sh native 2>&1 | tee soak.log
       - name: Upload artifact
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -46,6 +54,8 @@ jobs:
             versions.txt
             test.log
             smoke.log
+            soak.log
+            ${{ runner.temp }}/soak-artifact/
           if-no-files-found: warn
   linux:
     runs-on: ubuntu-latest
@@ -78,6 +88,14 @@ jobs:
         run: |
           set -o pipefail
           bash .github/scripts/smoke.sh 2>&1 | tee smoke.log
+      - name: Soak Linux ext4
+        shell: bash
+        env:
+          ARTIFACT_DIR: ${{ runner.temp }}/soak-artifact
+          SOAK_PROOF: smoke.log
+        run: |
+          set -o pipefail
+          bash .github/scripts/soak.sh native 2>&1 | tee soak.log
       - name: Upload artifact
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -87,6 +105,8 @@ jobs:
             versions.txt
             test.log
             smoke.log
+            soak.log
+            ${{ runner.temp }}/soak-artifact/
           if-no-files-found: warn
   windows:
     runs-on: windows-latest
@@ -150,6 +170,14 @@ jobs:
         run: |
           set -o pipefail
           bash .github/scripts/windows-ntfs.sh 2>&1 | tee windows-ntfs.log
+      - name: Soak NTFS
+        shell: bash
+        env:
+          ARTIFACT_DIR: ${{ runner.temp }}/soak-artifact
+          SOAK_PROOF: windows-ntfs.log
+        run: |
+          set -o pipefail
+          bash .github/scripts/soak.sh ntfs 2>&1 | tee soak.log
       - name: Upload artifact
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -158,6 +186,8 @@ jobs:
           path: |
             versions.txt
             windows-ntfs.log
+            soak.log
+            ${{ runner.temp }}/soak-artifact/
           if-no-files-found: warn
   windows-refs:
     runs-on: windows-2025
@@ -175,6 +205,7 @@ jobs:
       - name: ReFS runtime proof
         env:
           ARTIFACT_DIR: ${{ runner.temp }}\refs-artifact
+          REFS_SOAK: "1"
         run: |
           & .\.github\scripts\windows-refs.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -220,6 +251,7 @@ jobs:
         shell: bash
         env:
           ARTIFACT_DIR: ${{ runner.temp }}/fs-artifact
+          PROBE_SOAK: "1"
         run: bash .github/scripts/probe-fs.sh btrfs
       - name: Upload artifact
         if: always()
@@ -248,6 +280,7 @@ jobs:
         shell: bash
         env:
           ARTIFACT_DIR: ${{ runner.temp }}/fs-artifact
+          PROBE_SOAK: "1"
         run: bash .github/scripts/probe-fs.sh xfs
       - name: Upload artifact
         if: always()
