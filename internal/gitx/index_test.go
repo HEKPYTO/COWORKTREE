@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -345,12 +344,12 @@ func TestPatchMutatesStatFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st, ok := info.Sys().(*syscall.Stat_t)
+	ino, ok := statIno(info)
 	if !ok {
 		t.Skip("no unix stat")
 	}
-	if inoField == 0 || inoField != uint32(st.Ino) {
-		t.Fatalf("ino field = %d want dest inode %d", inoField, st.Ino)
+	if inoField == 0 || inoField != uint32(ino) {
+		t.Fatalf("ino field = %d want dest inode %d", inoField, ino)
 	}
 	if sizeField != 8 {
 		t.Fatalf("size field = %d want 8", sizeField)
