@@ -301,7 +301,7 @@ func cloneQualified(e Engine, srcRoot, dstRoot string, rels []string) (Stats, er
 			break
 		}
 	}
-	if stats.Files > 0 && probeErr == nil && fallbacks == 0 {
+	if stats.Files > 0 && probeErr == nil && fallbacks == 0 && firstErr == nil {
 		stats.Mode = Reflinked
 	} else {
 		stats.Mode = FullCopy
