@@ -1,0 +1,143 @@
+package gitx
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+)
+
+func TestParseVersionOutput(t *testing.T) {
+	cases := []struct {
+		in   string
+		want Version
+		seed bool
+	}{
+		{"git version 2.56.1\n", Version{2, 56, 1}, true},
+		{"git version 2.36.0\n", Version{2, 36, 0}, true},
+		{"git version 2.35.0\n", Version{2, 35, 0}, false},
+		{"git version 2.50.1.windows.1\n", Version{2, 50, 1}, true},
+		{"git version 3.0.0\n", Version{3, 0, 0}, true},
+	}
+	for _, tc := range cases {
+		got, err := ParseVersionOutput(tc.in)
+		if err != nil {
+			t.Fatalf("%q: %v", tc.in, err)
+		}
+		if got != tc.want {
+			t.Fatalf("%q: got %v want %v", tc.in, got, tc.want)
+		}
+		if SupportsSeed(got) != tc.seed {
+			t.Fatalf("%q: SupportsSeed=%v want %v", tc.in, SupportsSeed(got), tc.seed)
+		}
+	}
+	if _, err := ParseVersionOutput("no version here"); err == nil {
+		t.Fatal("expected error")
+	}
+}
+
+func TestParseStatusPorcelainZ(t *testing.T) {
+	data := []byte(" M dirty.txt\x00?? new.txt\x00R  renamed.txt\x00dirty.txt\x00A  staged.txt\x00")
+	m := parseStatusPorcelainZ(data)
+	if m["dirty.txt"] != " M" {
+		t.Fatalf("dirty.txt = %q", m["dirty.txt"])
+	}
+	if _, ok := m["new.txt"]; ok {
+		t.Fatal("untracked must be excluded")
+	}
+	if m["renamed.txt"] != "R " {
+		t.Fatalf("renamed.txt = %q", m["renamed.txt"])
+	}
+	if m["staged.txt"] != "A " {
+		t.Fatalf("staged.txt = %q", m["staged.txt"])
+	}
+}
+
+func TestParseLsFilesFlags(t *testing.T) {
+	data := []byte("H normal.txt\x00S skip.txt\x00h assume.txt\x00s both.txt\x00")
+	m := parseLsFilesFlags(data)
+	if m["normal.txt"].SkipWorktree || m["normal.txt"].AssumeUnchanged {
+		t.Fatalf("normal = %+v", m["normal.txt"])
+	}
+	if !m["skip.txt"].SkipWorktree || m["skip.txt"].AssumeUnchanged {
+		t.Fatalf("skip = %+v", m["skip.txt"])
+	}
+	if m["assume.txt"].SkipWorktree || !m["assume.txt"].AssumeUnchanged {
+		t.Fatalf("assume = %+v", m["assume.txt"])
+	}
+	if !m["both.txt"].SkipWorktree || !m["both.txt"].AssumeUnchanged {
+		t.Fatalf("both = %+v", m["both.txt"])
+	}
+}
+
+func TestParseCheckAttrZ(t *testing.T) {
+	data := []byte("a.txt\x00filter\x00unspecified\x00a.txt\x00eol\x00lf\x00b.bin\x00filter\x00lfs\x00")
+	m := parseCheckAttrZ(data)
+	if m["a.txt"]["filter"] != "unspecified" {
+		t.Fatalf("a filter = %q", m["a.txt"]["filter"])
+	}
+	if m["a.txt"]["eol"] != "lf" {
+		t.Fatalf("a eol = %q", m["a.txt"]["eol"])
+	}
+	if m["b.bin"]["filter"] != "lfs" {
+		t.Fatalf("b filter = %q", m["b.bin"]["filter"])
+	}
+}
+
+func TestRepoIntegration(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	dir := t.TempDir()
+	r := New(dir)
+	ctx := context.Background()
+	runGit(t, dir, "init", "-q")
+	runGit(t, dir, "config", "user.email", "test@example.invalid")
+	runGit(t, dir, "config", "user.name", "Test")
+	if err := os.WriteFile(filepath.Join(dir, "f.txt"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, dir, "add", "f.txt")
+	runGit(t, dir, "commit", "-q", "-m", "init")
+	modes, err := r.LsFilesModes(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if modes["f.txt"] != "100644" {
+		t.Fatalf("mode = %q", modes["f.txt"])
+	}
+	attrs, err := r.CheckAttrs(ctx, []string{"f.txt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if attrs["f.txt"]["filter"] != "unspecified" {
+		t.Fatalf("filter = %q", attrs["f.txt"]["filter"])
+	}
+	if err := os.WriteFile(filepath.Join(dir, "untracked.txt"), []byte("u\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dirty, err := r.StatusPorcelainZ(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := dirty["untracked.txt"]; ok {
+		t.Fatal("untracked file must not appear in tracked-dirt status")
+	}
+	active, err := r.SparseCheckoutActive(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if active {
+		t.Fatal("sparse must be inactive")
+	}
+}
+
+func runGit(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	c := exec.Command("git", args...)
+	c.Dir = dir
+	if out, err := c.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+}
