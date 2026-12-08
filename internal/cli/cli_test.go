@@ -190,3 +190,23 @@ func TestRunAddFromNestedSubdir(t *testing.T) {
 		t.Fatalf("status not clean: %q", status)
 	}
 }
+
+func TestRunAddFailureExitsNonzero(t *testing.T) {
+	repo := makeRepo(t)
+	dst := filepath.Join(t.TempDir(), "existing-plain-cli")
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dst, "keep.txt"), []byte("keepme\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	chdir(t, repo)
+	var stdout, stderr bytes.Buffer
+	code := Run(context.Background(), []string{"add", dst}, strings.NewReader(""), &stdout, &stderr)
+	if code == 0 {
+		t.Fatalf("failed add must exit nonzero, stdout=%q stderr=%q", stdout.String(), stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "(refused)") {
+		t.Fatalf("stdout = %q want (refused) line", stdout.String())
+	}
+}

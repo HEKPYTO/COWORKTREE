@@ -302,3 +302,30 @@ func TestCleanupPrunesStaleAdminEntry(t *testing.T) {
 		}
 	}
 }
+
+func TestAddFailureReturnsError(t *testing.T) {
+	repo := makeRepo(t)
+	dst := filepath.Join(t.TempDir(), "existing-plain")
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	keep := filepath.Join(dst, "keep.txt")
+	if err := os.WriteFile(keep, []byte("keepme\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Add(context.Background(), repo, Request{Path: dst})
+	if err == nil {
+		t.Fatal("seed.Add must return the native worktree-add error, got nil")
+	}
+	data, serr := os.ReadFile(keep)
+	if serr != nil {
+		t.Fatal(serr)
+	}
+	if string(data) != "keepme\n" {
+		t.Fatalf("pre-existing directory contents changed: %q", data)
+	}
+	out := runGit(t, repo, "branch", "--list", "existing-plain")
+	if strings.TrimSpace(out) != "" {
+		t.Fatalf("branch left behind: %q", out)
+	}
+}
