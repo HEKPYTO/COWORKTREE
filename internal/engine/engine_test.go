@@ -162,7 +162,6 @@ type bareEngine struct{}
 
 func (bareEngine) Probe(dst string) error { return nil }
 
-
 func (bareEngine) CloneDirQualified(srcRoot, dstRoot string, rels []string) (Stats, error) {
 	return Stats{}, nil
 }
