@@ -776,6 +776,200 @@ func TestPlaceDirCloneRaceDeletedSelected(t *testing.T) {
 	assertAbsent(t, filepath.Join(dst, "payload", "a.dat"))
 	assertNoStaging(t, dst)
 }
+func TestPlaceSkipsEscapingSymlinks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink checks require unix")
+	}
+	src := filepath.Join(t.TempDir(), "src")
+	dst := filepath.Join(t.TempDir(), "dst")
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	initRepo(t, src)
+	writeFile(t, filepath.Join(src, ".gitignore"), "payload/\n")
+	writeFile(t, filepath.Join(src, ".worktreeinclude"), "payload/\n")
+	writeFile(t, filepath.Join(src, "tracked.txt"), "tracked\n")
+	commitAll(t, src)
+	payloadDir := filepath.Join(src, "payload")
+	writeFile(t, filepath.Join(payloadDir, "safe.dat"), "safe\n")
+	outside := filepath.Join(filepath.Dir(src), "outside.bin")
+	writeFile(t, outside, "secret\n")
+	if err := os.Symlink(outside, filepath.Join(payloadDir, "abs_escape")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("..", "..", "outside.bin"), filepath.Join(payloadDir, "rel_escape")); err != nil {
+		t.Fatal(err)
+	}
+	var log bytes.Buffer
+	res, err := place(t, src, dst, false, &log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := readDest(t, filepath.Join(dst, "payload", "safe.dat")); got != "safe\n" {
+		t.Fatalf("safe = %q", got)
+	}
+	assertAbsent(t, filepath.Join(dst, "payload", "abs_escape"))
+	assertAbsent(t, filepath.Join(dst, "payload", "rel_escape"))
+	if res.Files != 1 || res.Skipped != 2 {
+		t.Fatalf("files=%d skipped=%d want 1/2 log=%q", res.Files, res.Skipped, log.String())
+	}
+	if got := strings.Count(log.String(), "target outside source tree"); got != 2 {
+		t.Fatalf("outside warnings = %d want 2 log=%q", got, log.String())
+	}
+}
+
+func TestQualifyDirCloneRejectsEscapingSymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink checks require unix")
+	}
+	src := t.TempDir()
+	top := "payload"
+	srcTop := filepath.Join(src, top)
+	if err := os.MkdirAll(srcTop, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(srcTop, "safe.dat"), "safe\n")
+	outside := filepath.Join(filepath.Dir(src), "outside.bin")
+	writeFile(t, outside, "secret\n")
+	if err := os.Symlink(outside, filepath.Join(srcTop, "escape")); err != nil {
+		t.Fatal(err)
+	}
+	rels := []string{"payload/escape", "payload/safe.dat"}
+	ok, _, _, _, err := qualifyDirClone(context.Background(), engine.New(), src, top, rels, map[string]string{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok {
+		t.Fatal("dir clone qualified with escaping symlink")
+	}
+}
+
+func TestPlaceSkipsSymlinkLoopsAndBrokenLinks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink checks require unix")
+	}
+	src := filepath.Join(t.TempDir(), "src")
+	dst := filepath.Join(t.TempDir(), "dst")
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	initRepo(t, src)
+	writeFile(t, filepath.Join(src, ".gitignore"), "payload/\n")
+	writeFile(t, filepath.Join(src, ".worktreeinclude"), "payload/\n")
+	writeFile(t, filepath.Join(src, "tracked.txt"), "tracked\n")
+	commitAll(t, src)
+	payloadDir := filepath.Join(src, "payload")
+	writeFile(t, filepath.Join(payloadDir, "safe.dat"), "safe\n")
+	if err := os.Symlink("loop_b", filepath.Join(payloadDir, "loop_a")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("loop_a", filepath.Join(payloadDir, "loop_b")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("missing-inside.dat", filepath.Join(payloadDir, "broken_inside")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("..", "..", "missing-outside.dat"), filepath.Join(payloadDir, "broken_outside")); err != nil {
+		t.Fatal(err)
+	}
+	var log bytes.Buffer
+	res, err := place(t, src, dst, false, &log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := readDest(t, filepath.Join(dst, "payload", "safe.dat")); got != "safe\n" {
+		t.Fatalf("safe = %q", got)
+	}
+	assertAbsent(t, filepath.Join(dst, "payload", "loop_a"))
+	assertAbsent(t, filepath.Join(dst, "payload", "loop_b"))
+	assertAbsent(t, filepath.Join(dst, "payload", "broken_outside"))
+	target, err := os.Readlink(filepath.Join(dst, "payload", "broken_inside"))
+	if err != nil || target != "missing-inside.dat" {
+		t.Fatalf("broken_inside = %q err %v", target, err)
+	}
+	if res.Files != 1 || res.Skipped != 3 {
+		t.Fatalf("files=%d skipped=%d want 1/3 log=%q", res.Files, res.Skipped, log.String())
+	}
+	if !strings.Contains(log.String(), "symlink loop") {
+		t.Fatalf("no loop warning log=%q", log.String())
+	}
+}
+
+func TestPlaceSkipsTopLevelEscapingSymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink checks require unix")
+	}
+	src := filepath.Join(t.TempDir(), "src")
+	dst := filepath.Join(t.TempDir(), "dst")
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	initRepo(t, src)
+	writeFile(t, filepath.Join(src, ".gitignore"), "escape\n")
+	writeFile(t, filepath.Join(src, ".worktreeinclude"), "escape\n")
+	writeFile(t, filepath.Join(src, "tracked.txt"), "tracked\n")
+	commitAll(t, src)
+	outside := filepath.Join(t.TempDir(), "outside.bin")
+	writeFile(t, outside, "secret\n")
+	if err := os.Symlink(outside, filepath.Join(src, "escape")); err != nil {
+		t.Fatal(err)
+	}
+	var log bytes.Buffer
+	res, err := place(t, src, dst, false, &log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertAbsent(t, filepath.Join(dst, "escape"))
+	if res.Files != 0 || res.Skipped != 1 {
+		t.Fatalf("files=%d skipped=%d want 0/1 log=%q", res.Files, res.Skipped, log.String())
+	}
+	if !strings.Contains(log.String(), "target outside source tree") {
+		t.Fatalf("no outside warning log=%q", log.String())
+	}
+}
+
+func TestPlaceSkipsChainedEscapingSymlinks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink checks require unix")
+	}
+	src := filepath.Join(t.TempDir(), "src")
+	dst := filepath.Join(t.TempDir(), "dst")
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	initRepo(t, src)
+	writeFile(t, filepath.Join(src, ".gitignore"), "payload/\n")
+	writeFile(t, filepath.Join(src, ".worktreeinclude"), "payload/\n")
+	writeFile(t, filepath.Join(src, "tracked.txt"), "tracked\n")
+	commitAll(t, src)
+	payloadDir := filepath.Join(src, "payload")
+	writeFile(t, filepath.Join(payloadDir, "safe.dat"), "safe\n")
+	outside := filepath.Join(filepath.Dir(src), "outside.bin")
+	writeFile(t, outside, "secret\n")
+	if err := os.Symlink(outside, filepath.Join(payloadDir, "outer")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("outer", filepath.Join(payloadDir, "mid")); err != nil {
+		t.Fatal(err)
+	}
+	var log bytes.Buffer
+	res, err := place(t, src, dst, false, &log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := readDest(t, filepath.Join(dst, "payload", "safe.dat")); got != "safe\n" {
+		t.Fatalf("safe = %q", got)
+	}
+	assertAbsent(t, filepath.Join(dst, "payload", "mid"))
+	assertAbsent(t, filepath.Join(dst, "payload", "outer"))
+	if res.Files != 1 || res.Skipped != 2 {
+		t.Fatalf("files=%d skipped=%d want 1/2 log=%q", res.Files, res.Skipped, log.String())
+	}
+	if got := strings.Count(log.String(), "target outside source tree"); got != 2 {
+		t.Fatalf("outside warnings = %d want 2 log=%q", got, log.String())
+	}
+}
+
 func joinZ(recs ...string) []byte {
 	var b []byte
 	for _, r := range recs {
