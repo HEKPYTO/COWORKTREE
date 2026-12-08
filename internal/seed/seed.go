@@ -237,9 +237,13 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 	if err != nil {
 		return Result{Mode: engine.Refused}, err
 	}
-	top, err := gitx.New(callerDir).Toplevel(ctx)
-	if err != nil {
-		return Result{Mode: engine.Refused}, err
+	top, fastOK := gitx.FastToplevel(callerDir)
+	if !fastOK {
+		var err error
+		top, err = gitx.New(callerDir).Toplevel(ctx)
+		if err != nil {
+			return Result{Mode: engine.Refused}, err
+		}
 	}
 	srcRoot := top
 	if !filepath.IsAbs(srcRoot) {
