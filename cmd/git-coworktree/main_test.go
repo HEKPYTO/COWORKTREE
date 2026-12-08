@@ -161,3 +161,28 @@ func TestSignalDuringHookCleansUp(t *testing.T) {
 		}
 	}
 }
+func TestCompletionSmokeViaBinary(t *testing.T) {
+	bin := buildBin(t)
+	cases := []struct {
+		shell string
+		want  string
+	}{
+		{"bash", "complete -F _git_coworktree git-coworktree"},
+		{"zsh", "#compdef git-coworktree"},
+		{"fish", "complete -c git-coworktree"},
+	}
+	for _, tc := range cases {
+		out := run(t, t.TempDir(), bin, "completion", tc.shell)
+		if !strings.Contains(out, tc.want) {
+			t.Fatalf("completion %s missing %q: %q", tc.shell, tc.want, out)
+		}
+		if _, err := exec.LookPath(tc.shell); err != nil {
+			continue
+		}
+		script := filepath.Join(t.TempDir(), "completion-"+tc.shell)
+		if err := os.WriteFile(script, []byte(out), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_ = run(t, t.TempDir(), tc.shell, "-n", script)
+	}
+}

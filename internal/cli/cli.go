@@ -92,6 +92,9 @@ func NeedsPassthrough(ctx context.Context, args []string) bool {
 	if len(args) != 0 && args[0] == "doctor" {
 		return false
 	}
+	if len(args) != 0 && args[0] == "completion" {
+		return false
+	}
 	if len(args) != 0 && args[0] == "claude-worktree-create" {
 		return false
 	}
@@ -143,6 +146,9 @@ func runGitWorktree(ctx context.Context, args []string, stdin io.Reader, stdout,
 func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) != 0 && args[0] == "doctor" {
 		return runDoctor(ctx, args, stdout, stderr)
+	}
+	if len(args) != 0 && args[0] == "completion" {
+		return runCompletion(args, stdout, stderr)
 	}
 	if len(args) != 0 && args[0] == "claude-worktree-create" {
 		if len(args) != 1 {
