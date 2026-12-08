@@ -3,6 +3,7 @@ package seed
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -12,6 +13,8 @@ import (
 	"coworktree/internal/disk"
 	"coworktree/internal/engine"
 	"coworktree/internal/gitx"
+	"coworktree/internal/payload"
+	"coworktree/internal/policy"
 )
 
 type Request struct {
@@ -21,14 +24,42 @@ type Request struct {
 	BranchForce bool
 	Detach      bool
 	Force       bool
+	Strict      bool
+	Log         io.Writer
 }
 
 type Result struct {
-	Mode       engine.Mode
-	Files      int
-	Apparent   int64
-	DiskBefore uint64
-	DiskAfter  uint64
+	Mode            engine.Mode
+	Files           int
+	PayloadFiles    int
+	Apparent        int64
+	PayloadApparent int64
+	DiskBefore      uint64
+	DiskAfter       uint64
+}
+
+var probeDestination = func(eng engine.Engine, dst string) error {
+	return eng.Probe(dst)
+}
+
+func isBlocked(rel string, files map[string]bool, dirs map[string]bool) bool {
+	if files[rel] {
+		return true
+	}
+	if dirs["."] {
+		return true
+	}
+	dir := rel
+	for {
+		i := strings.LastIndex(dir, "/")
+		if i == -1 {
+			return false
+		}
+		dir = dir[:i]
+		if dirs[dir] {
+			return true
+		}
+	}
 }
 
 func freeBytes(path string) uint64 {
@@ -173,10 +204,30 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 	} else {
 		dstAbs = filepath.Join(callerDir, req.Path)
 	}
-	before := freeBytes(dstAbs)
-	eng := engine.New()
-	_ = eng.Probe(dstAbs)
+	logw := req.Log
+	if logw == nil {
+		logw = os.Stderr
+	}
 	srcRepo := gitx.New(srcRoot)
+	strict := req.Strict
+	if !strict {
+		if v, _ := srcRepo.ConfigBool(ctx, "coworktree.strict"); v {
+			strict = true
+		}
+	}
+	blockedFiles, blockedDirs, preflightWarnings, _ := policy.Blocked(srcRoot)
+	eng := engine.New()
+	probeErr := probeDestination(eng, dstAbs)
+	if strict && probeErr != nil {
+		return Result{Mode: engine.Refused}, fmt.Errorf("strict probe: %w", probeErr)
+	}
+	if strict && len(preflightWarnings) != 0 {
+		return Result{Mode: engine.Refused}, fmt.Errorf("strict preflight: %s", strings.Join(preflightWarnings, "; "))
+	}
+	for _, warning := range preflightWarnings {
+		fmt.Fprintf(logw, "coworktree: preflight: %s\n", warning)
+	}
+	before := freeBytes(dstAbs)
 	beforeBranches := make(map[string]bool)
 	branchesKnown := false
 	if list, err := srcRepo.Branches(ctx); err == nil {
@@ -215,18 +266,29 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 	}
 	rels, qerr := qualify(ctx, srcRepo, srcRoot)
 	if qerr != nil {
-		fmt.Fprintf(os.Stderr, "coworktree: qualify: %v\n", qerr)
+		fmt.Fprintf(logw, "coworktree: qualify: %v\n", qerr)
 		rels = nil
 	}
+	var qualified []string
+	for _, rel := range rels {
+		if !isBlocked(rel, blockedFiles, blockedDirs) {
+			qualified = append(qualified, rel)
+		}
+	}
+	rels = qualified
 	stats, cerr := eng.CloneDirQualified(srcRoot, dstAbs, rels)
 	if cerr != nil {
-		fmt.Fprintf(os.Stderr, "coworktree: seed clone: %v\n", cerr)
+		fmt.Fprintf(logw, "coworktree: seed clone: %v\n", cerr)
 	}
 	if err := dstRepo.UpdateIndexRefresh(ctx); err != nil {
-		fmt.Fprintf(os.Stderr, "coworktree: refresh: %v\n", err)
+		fmt.Fprintf(logw, "coworktree: refresh: %v\n", err)
 	}
 	if err := dstRepo.ResetHard(ctx); err != nil {
 		return fatal(fmt.Errorf("reset: %w", err))
+	}
+	payloadRes, perr := payload.Place(ctx, srcRepo, payload.Options{SourceRoot: srcRoot, DestRoot: dstAbs, Strict: strict, Log: logw})
+	if perr != nil {
+		return fatal(perr)
 	}
 	head, herr := dstRepo.HeadOID(ctx)
 	zeroOID := strings.Repeat("0", 40)
@@ -244,6 +306,14 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 	if unlockErr != nil {
 		return fatal(fmt.Errorf("unlock: %w", unlockErr))
 	}
+	mode := stats.Mode
+	if payloadRes.Files != 0 || payloadRes.VenvBuilt {
+		if stats.Mode == engine.FullCopy || payloadRes.Mode == engine.FullCopy {
+			mode = engine.FullCopy
+		} else {
+			mode = engine.Reflinked
+		}
+	}
 	after := freeBytes(dstAbs)
-	return Result{Mode: stats.Mode, Files: stats.Files, Apparent: stats.Bytes, DiskBefore: before, DiskAfter: after}, nil
+	return Result{Mode: mode, Files: stats.Files, PayloadFiles: payloadRes.Files, Apparent: stats.Bytes, PayloadApparent: payloadRes.Bytes, DiskBefore: before, DiskAfter: after}, nil
 }
