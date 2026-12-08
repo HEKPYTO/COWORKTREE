@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -239,5 +240,52 @@ func TestSigkillDuringHookRetrySucceeds(t *testing.T) {
 	status := run(t, dst, "git", "status", "--porcelain")
 	if strings.TrimSpace(status) != "" {
 		t.Fatalf("retry status not clean: %q", status)
+	}
+}
+func TestCompletionBehavioralBashAndZsh(t *testing.T) {
+	bin := buildBin(t)
+	if _, err := exec.LookPath("bash"); err == nil {
+		out := run(t, t.TempDir(), bin, "completion", "bash")
+		script := filepath.Join(t.TempDir(), "completion.bash")
+		if err := os.WriteFile(script, []byte(out), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cases := []struct {
+			words string
+			cword int
+			want  string
+		}{
+			{"git-coworktree ''", 1, "add"},
+			{"git-coworktree add --st", 2, "--strict"},
+			{"git coworktree ''", 2, "doctor"},
+			{"git coworktree add --no", 3, "--no-fast-index"},
+			{"git-coworktree completion ba", 2, "bash"},
+		}
+		for _, tc := range cases {
+			code := "source '" + script + "'; COMP_WORDS=(" + tc.words + "); COMP_CWORD=" + strconv.Itoa(tc.cword) + `; _git_coworktree; printf '%s\n' "${COMPREPLY[@]}"`
+			got := run(t, t.TempDir(), "bash", "-c", code)
+			if !strings.Contains(got, tc.want) {
+				t.Fatalf("bash words=%s cword=%d missing %q, got %q", tc.words, tc.cword, tc.want, got)
+			}
+		}
+	}
+	if _, err := exec.LookPath("zsh"); err == nil {
+		out := run(t, t.TempDir(), bin, "completion", "zsh")
+		script := filepath.Join(t.TempDir(), "completion.zsh")
+		if err := os.WriteFile(script, []byte(out), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		harness := "_describe() { print -l -- \"describe:$*\"; }\n_arguments() { print -l -- \"arguments:$*\"; }\n_values() { print -l -- \"values:$*\"; }\nsource '" + script + "'\nwords=(git-coworktree add --st); CURRENT=3; _git_coworktree\nwords=(git coworktree ''); CURRENT=3; _git_coworktree\n"
+		got := run(t, t.TempDir(), "zsh", "-c", harness)
+		if !strings.Contains(got, "arguments:") || !strings.Contains(got, "--strict") {
+			t.Fatalf("zsh direct add missing arguments, got %q", got)
+		}
+		if !strings.Contains(got, "describe:") {
+			t.Fatalf("zsh dispatch subcommand missing describe, got %q", got)
+		}
+	}
+	fishOut := run(t, t.TempDir(), bin, "completion", "fish")
+	if !strings.Contains(fishOut, "complete -c git -n") {
+		t.Fatalf("fish missing git dispatch registration: %q", fishOut)
 	}
 }
