@@ -54,6 +54,26 @@ type compareFixture struct {
 	TrackedBytes int64 `json:"tracked_bytes"`
 	PayloadBytes int64 `json:"payload_bytes"`
 	SparseBytes  int64 `json:"sparse_bytes"`
+	DeepDepth    int   `json:"deep_depth,omitempty"`
+	Adds         int   `json:"adds,omitempty"`
+	SizeMatrix   bool  `json:"size_matrix,omitempty"`
+}
+
+func compareFixtureFrom(cfg FixtureConfig) compareFixture {
+	adds := cfg.Adds
+	if adds <= 1 {
+		adds = 0
+	}
+	return compareFixture{
+		Tracked:      cfg.Tracked,
+		Payload:      cfg.Payload,
+		TrackedBytes: cfg.TrackedBytes,
+		PayloadBytes: cfg.PayloadBytes,
+		SparseBytes:  cfg.SparseBytes,
+		DeepDepth:    cfg.DeepDepth,
+		SizeMatrix:   cfg.SizeMatrix,
+		Adds:         adds,
+	}
 }
 
 type CompareSide struct {
@@ -102,6 +122,7 @@ type CompareReport struct {
 	Target         float64           `json:"target_max_ratio"`
 	Pass           bool              `json:"pass"`
 	Error          string            `json:"error,omitempty"`
+	Failures       []string          `json:"failures,omitempty"`
 }
 
 func ratioOf(ours, oracle float64) (float64, bool) {
@@ -317,8 +338,8 @@ func stageBinary(srcBin, dir string) (string, error) {
 	return dst, nil
 }
 
-func compareMethods(runs, warmup int) map[string]string {
-	return map[string]string{
+func compareMethods(runs, warmup int, cfg FixtureConfig) map[string]string {
+	methods := map[string]string{
 		"add_wall":    fmt.Sprintf("%d timed add runs per side after %d discarded warmups, paired by round; side order counterbalanced per round (reversed on odd rounds), fresh dest+branch per run, same generated fixture repo (existing collectRuns)", runs, warmup),
 		"peak_rss":    rssMethodText(),
 		"cold_start":  fmt.Sprintf("first `git coworktree list` in each of %d fresh generated fixture repos per side (one cold sample per repo), PATH staged with that side as git-coworktree; wall includes git spawning coworktree; rounds interleaved with alternating side order", runs),
@@ -329,6 +350,41 @@ func compareMethods(runs, warmup int) map[string]string {
 		"correctness": "verifyRun per add: git status --porcelain empty, tracked regular count equals fixture tracked, payload regular count equals ExpectedPayloadRegular, sha256 hashTreeEqual of tracked src and payload node_modules against source fixture",
 		"tempdir":     "os.MkdirTemp under TMPDIR (default); set TMPDIR to target APFS volume for APFS runs",
 	}
+	if 0 < cfg.DeepDepth {
+		methods["deep_paths"] = fmt.Sprintf("tracked files placed under %d nested directory levels below src, deterministic dXX path components derived from the file index", cfg.DeepDepth)
+	}
+	if 1 < cfg.Adds {
+		methods["add_wall"] = fmt.Sprintf("%d rounds per side after %d discarded warmups; each round starts %d simultaneous adds after a shared gate and records batch wall to last completion; paired by round, side order counterbalanced", runs, warmup, cfg.Adds)
+		methods["peak_rss"] = "sum of child peak RSS across each concurrent add batch; " + rssMethodText()
+		methods["disk"] = "free-space delta for the whole concurrent add batch: freeBytes(dest runs dir) before minus after the batch; negative values clamped to 0 for paired ratios only, raw samples recorded"
+		methods["correctness"] = "verifyRun on every add in the batch; batch fails if any add has nonzero error, dirty status, wrong tracked or payload count, or sha256 tree mismatch"
+	}
+	if cfg.SizeMatrix {
+		methods["size_matrix"] = "tracked and payload files cycle deterministically over sizes 0, 1, 4096, 131072, and 1048576 bytes; sparse file keeps -sparse-bytes"
+	}
+	return methods
+}
+
+func compareFailures(rep CompareReport) []string {
+	var failures []string
+	if rep.Error != "" {
+		failures = append(failures, rep.Error)
+	}
+	for _, s := range rep.Sides {
+		if s.Errors > 0 {
+			failures = append(failures, fmt.Sprintf("%s: %d errors", s.Name, s.Errors))
+		}
+		if !s.WorkOK {
+			failures = append(failures, s.Name+": work check failed")
+		}
+		if !s.ListOK {
+			failures = append(failures, s.Name+": list check failed")
+		}
+		if s.Error != "" {
+			failures = append(failures, s.Error)
+		}
+	}
+	return failures
 }
 
 func compareVerifyCommand(runs, warmup int, ours, oracle, jsonPath string, cfg FixtureConfig) string {
@@ -342,6 +398,15 @@ func compareVerifyCommand(runs, warmup int, ours, oracle, jsonPath string, cfg F
 			fmt.Sprintf("-tracked-bytes=%d", cfg.TrackedBytes),
 			fmt.Sprintf("-payload-bytes=%d", cfg.PayloadBytes),
 			fmt.Sprintf("-sparse-bytes=%d", cfg.SparseBytes))
+		if 0 < cfg.DeepDepth {
+			parts = append(parts, fmt.Sprintf("-deep-depth=%d", cfg.DeepDepth))
+		}
+		if 1 < cfg.Adds {
+			parts = append(parts, fmt.Sprintf("-adds=%d", cfg.Adds))
+		}
+		if cfg.SizeMatrix {
+			parts = append(parts, "-size-matrix")
+		}
 	}
 	return strings.Join(parts, " ")
 }
