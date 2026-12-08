@@ -2,6 +2,7 @@ package lifecycle
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -131,7 +132,7 @@ func TestListSizesCoworktreeFixture(t *testing.T) {
 	if !strings.HasPrefix(out, "path\tbranch.head\tapparent_bytes\tdisk_bytes\n") {
 		t.Fatalf("format header = %q", out)
 	}
-	if !strings.Contains(out, "\tsizetest\t8215\t") {
+	if want := fmt.Sprintf("\tsizetest\t%d\t", wantLinked); !strings.Contains(out, want) {
 		t.Fatalf("format missing linked row: %q", out)
 	}
 }
