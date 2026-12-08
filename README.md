@@ -55,11 +55,11 @@ machine. Full protocol, absolute medians with IQR, and exact CIs:
 
 | Metric | Ours median | Oracle median | Paired ratio [95% CI] | W/T/L |
 | --- | --- | --- | --- | --- |
-| Add wall (s) | 0.2455 | 0.2838 | **0.856 [0.824, 0.915]** | 10/0/0 |
-| Peak RSS (bytes) | 10403840 | 10633216 | **0.973 [0.961, 0.995]** | 9/0/1 |
-| Cold list (s) | 0.009209 | 0.013646 | **0.669 [0.588, 0.732]** | 10/0/0 |
-| Warm list (s) | 0.008608 | 0.013441 | **0.640 [0.629, 0.643]** | 10/0/0 |
-| Disk df delta (bytes) | 1175552 | 1372160 | **0.858 [0.817, 0.896]** | 10/0/0 |
+| Add wall (s) | 0.2112 | 0.2506 | **0.839 [0.834, 0.866]** | 10/0/0 |
+| Peak RSS (bytes) | 10371072 | 10616832 | **0.980 [0.954, 0.988]** | 9/0/1 |
+| Cold list (s) | 0.009039 | 0.013692 | **0.669 [0.632, 0.730]** | 9/0/1 |
+| Warm list (s) | 0.008559 | 0.013516 | **0.636 [0.630, 0.641]** | 10/0/0 |
+| Disk df delta (bytes) | 1216512 | 1359872 | **0.884 [0.831, 0.936]** | 10/0/0 |
 
 A separate four-side harness run (native, copy, ours, oracle) is reported in [`bench/README.md`](bench/README.md#four-side-harness).
 

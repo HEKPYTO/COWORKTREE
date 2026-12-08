@@ -9,11 +9,11 @@ bound is below 1.0.
 
 - Harness: `coworktree-compare/v2`, 10 paired rounds per side, 2 warmups
   discarded.
-- Generated: 2026-12-08T13:33:35Z. Pass: true. Maximum median ratio:
-  0.9733645392247824.
+- Generated: 2026-12-08T16:03:34Z. Pass: true. Maximum median ratio:
+  0.9798761609907121.
 - Host: Apple M2, 8 cores, 24 GB, macOS 27.0.1, APFS. Git 2.56.1,
   Go 1.27.4.
-- Load average before: 2.85 3.49 3.69. After: 4.91 4.05 3.89.
+- Load average before: 3.40 3.07 3.07. After: 3.63 3.19 3.12.
 - Loaded-host caveat: this run used a loaded host, not a quiesced
   machine. CIs are conditional on this host and run.
 - Fixture: 300 tracked files x 128 KiB, 4000 payload files x 32 KiB,
@@ -23,7 +23,7 @@ bound is below 1.0.
 
 Ours: version 0.1.0, commit label v0.1.0, darwin/arm64, 3272034 bytes,
 sha256
-`ba8804e92775eb9d3a4505bbfc61c54040f5eda7331a91823cce287b05783d97`.
+`7ba770fe2dcb54196d6a08d52c5fa3b62b156d0494b660852671208bfd872cc0`.
 Built with
 `CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags "-s -w -X main.version=0.1.0 -X main.commit=v0.1.0"`.
 
@@ -38,11 +38,11 @@ CI upper bound is below 1.0.
 
 | Metric (lower is better) | Ours median (IQR) | Oracle median (IQR) | Paired median ratio | 95% CI | W/T/L | Verdict |
 | --- | --- | --- | --- | --- | --- | --- |
-| Add wall (s) | 0.245461917 (0.24111367675-0.24871587499999998) | 0.2837673125 (0.27997890625-0.2881994995) | **0.8559019381638013** | 0.8243544555857987-0.9153726120984227 | 10/0/0 | Robust win |
-| Peak RSS (bytes) | 10403840 (10293248-10657792) | 10633216 (10522624-10768384) | **0.9733645392247824** | 0.9609984399375975-0.9953560371517027 | 9/0/1 | Robust win |
-| Cold list (s) | 0.0092089375 (0.00869525025-0.009846781249999999) | 0.013645728999999999 (0.0133960835-0.014221552) | **0.6686651403846999** | 0.5879684594642872-0.7317226580078852 | 10/0/0 | Robust win |
-| Warm list (s) | 0.008607708 (0.008527093749999999-0.00864754175) | 0.013441146000000001 (0.0133523545-0.01359410375) | **0.6395855678997788** | 0.628745707258731-0.6433241462005341 | 10/0/0 | Robust win |
-| Disk df delta (bytes) | 1175552 (1141760-1215488) | 1372160 (1364992-1379328) | **0.8579338266838267** | 0.8168168168168168-0.8957426393503793 | 10/0/0 | Robust win, equal work only |
+| Add wall (s) | 0.2111521455 (0.2068874375-0.218407781) | 0.2506101875 (0.248276094-0.25293681275) | **0.8391120073882428** | 0.8335282966109556-0.8664391085445157 | 10/0/0 | Robust win |
+| Peak RSS (bytes) | 10371072 (10321920-10510336) | 10616832 (10584064-10743808) | **0.9798761609907121** | 0.9544407152067554-0.9876530186514446 | 9/0/1 | Robust win |
+| Cold list (s) | 0.0090386875 (0.008809094-0.00980324) | 0.0136917085 (0.01359645875-0.0142215835) | **0.6694912647277188** | 0.6318135935571277-0.7296141953100808 | 9/0/1 | Robust win |
+| Warm list (s) | 0.008559396 (0.00850608375-0.00870533325) | 0.0135161455 (0.0134835-0.01358103125) | **0.6362835874174408** | 0.6298133667748599-0.6410320488277689 | 10/0/0 | Robust win |
+| Disk df delta (bytes) | 1216512 (1161216-1232896) | 1359872 (1355776-1362944) | **0.884226093563443** | 0.831097805117752-0.9362712237945252 | 10/0/0 | Robust win, equal work only |
 
 Verdicts:
 
