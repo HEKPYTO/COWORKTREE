@@ -10,35 +10,21 @@ import (
 )
 
 func pairedFromSamples(ours, oracle CompareSide, pick func(CompareSample) float64) *PairedEffect {
-	o := make([]float64, len(ours.AddSamples))
-	for i, s := range ours.AddSamples {
-		o[i] = pick(s)
-	}
-	x := make([]float64, len(oracle.AddSamples))
-	for i, s := range oracle.AddSamples {
-		x[i] = pick(s)
-	}
-	return pairedEffect(o, x)
+	return pairedByRound(ours.AddSamples, oracle.AddSamples, func(s CompareSample) int { return s.Round }, pick)
 }
 
-func clampedDFs(vals []float64) []float64 {
-	out := make([]float64, len(vals))
-	for i, v := range vals {
-		if 0 > v {
-			out[i] = 0
-		} else {
-			out[i] = v
-		}
+func pairedListSamples(ours, oracle CompareSide, pick func(CompareSide) []ListSample) *PairedEffect {
+	if !ours.ListOK || !oracle.ListOK {
+		return nil
 	}
-	return out
+	return pairedByRound(pick(ours), pick(oracle), func(s ListSample) int { return s.Round }, func(s ListSample) float64 { return s.Seconds })
 }
 
-func dfVals(s CompareSide) []float64 {
-	vals := make([]float64, len(s.AddSamples))
-	for i, sm := range s.AddSamples {
-		vals[i] = float64(sm.DFBytes)
+func clampedDFBytes(v int64) float64 {
+	if 0 > v {
+		return 0
 	}
-	return clampedDFs(vals)
+	return float64(v)
 }
 
 func finishCompare(rep *CompareReport, jsonPath string) int {
@@ -80,7 +66,7 @@ func finishCompare(rep *CompareReport, jsonPath string) int {
 func compareSideFrom(name, binPath string, s SideResult) CompareSide {
 	out := CompareSide{Name: name, Binary: s.Binary, BinarySHA256: sha256Hex(binPath), Errors: s.Errors}
 	for _, sm := range s.Samples {
-		out.AddSamples = append(out.AddSamples, CompareSample{Seconds: secondsFloat(sm.Seconds), DFBytes: sm.DFBytes, PeakRSSBytes: sm.PeakRSSBytes, PeakRSSRaw: sm.PeakRSSRaw, Tracked: sm.Tracked, Payload: sm.Payload, StatusClean: sm.StatusClean, WorkOK: sm.WorkOK})
+		out.AddSamples = append(out.AddSamples, CompareSample{Round: sm.Round, Seconds: secondsFloat(sm.Seconds), DFBytes: sm.DFBytes, PeakRSSBytes: sm.PeakRSSBytes, PeakRSSRaw: sm.PeakRSSRaw, Tracked: sm.Tracked, Payload: sm.Payload, StatusClean: sm.StatusClean, WorkOK: sm.WorkOK})
 		if sm.PeakRSSUnit != "" {
 			out.PeakRSSUnit = sm.PeakRSSUnit
 		}
@@ -166,9 +152,9 @@ func runCompareCollected(rep *CompareReport, src string, cfg FixtureConfig, runs
 		o, x := rep.Sides[0], rep.Sides[1]
 		rep.Ratios.AddWall = pairedFromSamples(o, x, func(s CompareSample) float64 { return s.Seconds })
 		rep.Ratios.PeakRSS = pairedFromSamples(o, x, func(s CompareSample) float64 { return float64(s.PeakRSSBytes) })
-		rep.Ratios.Disk = pairedEffect(dfVals(o), dfVals(x))
-		rep.Ratios.ColdStart = pairedEffect(o.ColdSamples, x.ColdSamples)
-		rep.Ratios.WarmStart = pairedEffect(o.WarmSamples, x.WarmSamples)
+		rep.Ratios.Disk = pairedFromSamples(o, x, func(s CompareSample) float64 { return clampedDFBytes(s.DFBytes) })
+		rep.Ratios.ColdStart = pairedListSamples(o, x, func(s CompareSide) []ListSample { return s.ColdSamples })
+		rep.Ratios.WarmStart = pairedListSamples(o, x, func(s CompareSide) []ListSample { return s.WarmSamples })
 	}
 	return finishCompare(rep, jsonPath)
 }
@@ -236,8 +222,8 @@ func collectListTimes(rep *CompareReport, cfg FixtureConfig, bins map[string]str
 			if failed[idx] {
 				continue
 			}
-			rep.Sides[idx].ColdSamples = append(rep.Sides[idx].ColdSamples, secondsFloat(cold))
-			rep.Sides[idx].WarmSamples = append(rep.Sides[idx].WarmSamples, medianFloats(warmVals))
+			rep.Sides[idx].ColdSamples = append(rep.Sides[idx].ColdSamples, ListSample{Round: round, Seconds: secondsFloat(cold)})
+			rep.Sides[idx].WarmSamples = append(rep.Sides[idx].WarmSamples, ListSample{Round: round, Seconds: medianFloats(warmVals)})
 		}
 	}
 	for i := range rep.Sides {
