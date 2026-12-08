@@ -5,12 +5,46 @@ package engine
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"testing"
 	"time"
 
 	"golang.org/x/sys/unix"
 )
+
+func TestCloneQualifiedPreservesXattr(t *testing.T) {
+	root := t.TempDir()
+	srcRoot := filepath.Join(root, "repo")
+	src := filepath.Join(srcRoot, "src")
+	mtime := time.Unix(1700000000, 0)
+	rels := make([]string, 0, 128)
+	for i := range 128 {
+		name := "f" + strconv.Itoa(i)
+		writeSrc(t, filepath.Join(src, name), "x", 0o644, mtime)
+		rels = append(rels, "src/"+name)
+	}
+	tagged := filepath.Join(src, "f0")
+	if err := unix.Setxattr(tagged, "user.coworktree.dirclone", []byte("yes"), 0); err != nil {
+		t.Skipf("xattrs unsupported here: %v", err)
+	}
+	dst := filepath.Join(root, "dst")
+	stats, err := CloneQualified(New(), srcRoot, dst, rels)
+	if err != nil {
+		t.Skipf("dir clone unsupported here: %v", err)
+	}
+	if stats.Mode != Reflinked || stats.Files != 128 {
+		t.Fatalf("stats = %+v", stats)
+	}
+	buf := make([]byte, 16)
+	n, err := unix.Getxattr(filepath.Join(dst, "src", "f0"), "user.coworktree.dirclone", buf)
+	if err != nil {
+		t.Fatalf("getxattr on qualified dir clone: %v", err)
+	}
+	if string(buf[:n]) != "yes" {
+		t.Fatalf("xattr = %q", buf[:n])
+	}
+}
 
 func TestCloneDirModePreservesTree(t *testing.T) {
 	dir := t.TempDir()
