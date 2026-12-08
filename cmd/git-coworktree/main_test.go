@@ -6,7 +6,10 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func run(t *testing.T, dir, name string, args ...string) string {
@@ -19,7 +22,6 @@ func run(t *testing.T, dir, name string, args ...string) string {
 	}
 	return string(out)
 }
-
 func buildBin(t *testing.T) string {
 	t.Helper()
 	binName := "git-coworktree"
@@ -33,7 +35,6 @@ func buildBin(t *testing.T) string {
 	}
 	return bin
 }
-
 func makeRepo(t *testing.T) string {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
@@ -50,7 +51,6 @@ func makeRepo(t *testing.T) string {
 	run(t, repo, "git", "commit", "-q", "-m", "init")
 	return repo
 }
-
 func TestPassthroughListMatchesNative(t *testing.T) {
 	bin := buildBin(t)
 	repo := makeRepo(t)
@@ -63,7 +63,6 @@ func TestPassthroughListMatchesNative(t *testing.T) {
 		t.Fatalf("output missing repo path:\n%s", ours)
 	}
 }
-
 func TestPassthroughPreservesExitCode(t *testing.T) {
 	bin := buildBin(t)
 	repo := makeRepo(t)
@@ -74,7 +73,6 @@ func TestPassthroughPreservesExitCode(t *testing.T) {
 		t.Fatalf("expected nonzero exit, output:\n%s", out)
 	}
 }
-
 func TestAddViaBinary(t *testing.T) {
 	bin := buildBin(t)
 	repo := makeRepo(t)
@@ -92,5 +90,74 @@ func TestAddViaBinary(t *testing.T) {
 	status := run(t, dst, "git", "status", "--porcelain")
 	if strings.TrimSpace(status) != "" {
 		t.Fatalf("status not clean: %q", status)
+	}
+}
+func TestSignalDuringHookCleansUp(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix signals")
+	}
+	bin := buildBin(t)
+	repo := makeRepo(t)
+	ready := filepath.Join(t.TempDir(), "hook-ready")
+	hookPath := filepath.Join(repo, ".git", "hooks", "post-checkout")
+	script := "#!/bin/sh\n: > \"$COWORKTREE_READY\"\nexec sleep 30 >/dev/null 2>/dev/null\n"
+	if err := os.WriteFile(hookPath, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(t.TempDir(), "wt-sig")
+	cmd := exec.Command(bin, "add", "-b", "sigbr", dst)
+	cmd.Dir = repo
+	cmd.Env = append(os.Environ(), "COWORKTREE_READY="+ready)
+	var out strings.Builder
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			_ = cmd.Process.Kill()
+			t.Fatalf("hook never started, output: %s", out.String())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	var exited atomic.Bool
+	var waitErr error
+	go func() {
+		waitErr = cmd.Wait()
+		exited.Store(true)
+	}()
+	exitDeadline := time.Now().Add(15 * time.Second)
+	for !exited.Load() {
+		if time.Now().After(exitDeadline) {
+			_ = cmd.Process.Kill()
+			t.Fatalf("process did not exit after signal, output: %s", out.String())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if waitErr == nil {
+		t.Fatalf("expected nonzero exit after signal, output: %s", out.String())
+	}
+	if _, err := os.Lstat(dst); !os.IsNotExist(err) {
+		t.Fatalf("destination remains after signal: %v", err)
+	}
+	if brOut := run(t, repo, "git", "branch", "--list", "sigbr"); strings.TrimSpace(brOut) != "" {
+		t.Fatalf("branch remains after signal: %q", brOut)
+	}
+	entries, err := os.ReadDir(filepath.Join(repo, ".git", "worktrees"))
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.Name() == filepath.Base(dst) {
+			t.Fatalf("stale admin entry remains: %s", e.Name())
+		}
 	}
 }
