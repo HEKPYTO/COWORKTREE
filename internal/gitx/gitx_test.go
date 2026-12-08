@@ -114,6 +114,16 @@ func TestRepoIntegration(t *testing.T) {
 	if attrs["f.txt"]["filter"] != "unspecified" {
 		t.Fatalf("filter = %q", attrs["f.txt"]["filter"])
 	}
+	if err := os.WriteFile(filepath.Join(dir, "untracked.txt"), []byte("u\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dirty, err := r.StatusPorcelainZ(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := dirty["untracked.txt"]; ok {
+		t.Fatal("untracked file must not appear in tracked-dirt status")
+	}
 	active, err := r.SparseCheckoutActive(ctx)
 	if err != nil {
 		t.Fatal(err)

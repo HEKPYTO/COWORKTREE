@@ -56,7 +56,7 @@ func parseStatusPorcelainZ(data []byte) map[string]string {
 }
 
 func (r Repo) StatusPorcelainZ(ctx context.Context) (map[string]string, error) {
-	out, err := r.Output(ctx, "status", "--porcelain=v1", "-z")
+	out, err := r.Output(ctx, "status", "--porcelain=v1", "-z", "--untracked-files=no")
 	if err != nil {
 		return nil, err
 	}
