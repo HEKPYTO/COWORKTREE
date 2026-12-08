@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -261,6 +262,27 @@ func TestRunDoctorInvalidStrictConfig(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String()+stdout.String(), "coworktree.strict") {
 		t.Fatalf("doctor must surface strict config error, stdout=%q stderr=%q", stdout.String(), stderr.String())
+	}
+}
+
+func TestRunDoctorWarnsImmutableTrackedFile(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("immutable flags are darwin only")
+	}
+	repo := makeRepo(t)
+	target := filepath.Join(repo, "f.txt")
+	if out, err := exec.Command("chflags", "uchg", target).CombinedOutput(); err != nil {
+		t.Skipf("chflags uchg unsupported: %v %s", err, out)
+	}
+	t.Cleanup(func() { _ = exec.Command("chflags", "nouchg", target).Run() })
+	chdir(t, repo)
+	var stdout, stderr bytes.Buffer
+	code := Run(context.Background(), []string{"doctor"}, strings.NewReader(""), &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("doctor must preview warning without refusing, code=%d stderr=%q stdout=%q", code, stderr.String(), stdout.String())
+	}
+	if !strings.Contains(stdout.String(), "immutable") || !strings.Contains(stdout.String(), "f.txt") {
+		t.Fatalf("doctor output missing immutable warning: stdout=%q stderr=%q", stdout.String(), stderr.String())
 	}
 }
 
