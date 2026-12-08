@@ -142,27 +142,28 @@ never removed. The Claude `WorktreeCreate` adapter is the separate
 
 Tracked plus payload fixture (300 tracked files x 128 KiB, 4000 payload
 files x 32 KiB), APFS volume, Apple M2, 8 cores, 10 alternating runs
-after 2 warmups, host load 4.27 falling to 3.81 during the run.
+after 2 warmups, host load 4.05 falling to 3.21 during the run.
 
 All metrics: lower is better. Bold marks the best value per metric.
 
 | Metric (lower is better) | coworktree | incumbent v0.1.1 | Ratio ours/incumbent |
 | --- | --- | --- | --- |
-| Add wall, median | **0.247 s** | 0.252 s | 0.977 |
-| Peak RSS | **10.29 MB** | 10.49 MB | 0.981 |
-| Cold list | **0.104 s** | 0.368 s | 0.281 |
-| Warm list, median | **8.8 ms** | 13.6 ms | 0.650 |
-| `df` delta, median | **1.22 MB** | 1.36 MB | 0.900 |
+| Add wall, median | **0.252 s** | 0.253 s | 0.996 |
+| Peak RSS | **10.21 MB** | 10.24 MB | 0.997 |
+| Cold list | **0.088 s** | 0.098 s | 0.901 |
+| Warm list, median | **8.7 ms** | 13.8 ms | 0.628 |
+| `df` delta, median | **1.21 MB** | 1.36 MB | 0.888 |
 
-Cold list and peak RSS are single samples per side. Cold list pays the
-first-exec scan of a freshly staged binary on both sides (about 100 ms
-in isolation, with wide spread), so its ratio is not a proven gain.
-Warm list is the median of 9 interleaved samples per side. The pre-change
-baseline on this host failed the gate (add wall 0.897, peak RSS 1.058,
-cold list 0.302, warm list 1.021, `df` 0.860). Native
-`git worktree add` places tracked files only, so its disk number is
-not comparable. Full protocol, harness, and raw data:
-[`bench/README.md`](bench/README.md).
+Add wall, peak RSS, and cold list pass the 1.0 gate in this run by less
+than 1, 1, and 10 percent, so treat them as parity, not proven gains.
+Cold list and peak RSS are single samples per side; cold list also pays
+the first-exec scan of a freshly staged binary on both sides (about
+100 ms in isolation, with wide spread). The warm list gain repeats
+across runs (ratios 0.56 to 0.65). The pre-change baseline on this host
+failed the gate (add wall 0.897, peak RSS 1.058, cold list 0.302, warm
+list 1.021, `df` 0.860). Native `git worktree add` places tracked files
+only, so its disk number is not comparable. Full protocol, harness, and
+raw data: [`bench/README.md`](bench/README.md).
 
 ## Build and test
 
