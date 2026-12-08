@@ -9,7 +9,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func makePatchFixture(t *testing.T) (string, string, Repo) {
@@ -307,4 +309,113 @@ func gitStatus(t *testing.T, dir string) string {
 		t.Fatalf("git status: %v\n%s", err, out)
 	}
 	return string(out)
+}
+func TestPatchMutatesStatFields(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("stat patch unsupported on windows")
+	}
+	ctx := context.Background()
+	src, dst, dstRepo := makePatchFixture(t)
+	copyInto(t, src, dst, "tracked.txt")
+	path, err := dstRepo.IndexPath(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	qualified := map[string]bool{"tracked.txt": true}
+	if err := dstRepo.PatchIndexStat(ctx, dst, qualified); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := bytes.Index(after, []byte("tracked.txt"))
+	if at == -1 || at == 0 {
+		t.Fatalf("tracked.txt entry not found at %d", at)
+	}
+	start := at - 62
+	inoField := binary.BigEndian.Uint32(after[start+20 : start+24])
+	sizeField := binary.BigEndian.Uint32(after[start+36 : start+40])
+	beforeIno := binary.BigEndian.Uint32(before[start+20 : start+24])
+	info, err := os.Stat(filepath.Join(dst, "tracked.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		t.Skip("no unix stat")
+	}
+	if inoField == 0 || inoField != uint32(st.Ino) {
+		t.Fatalf("ino field = %d want dest inode %d", inoField, st.Ino)
+	}
+	if sizeField != 8 {
+		t.Fatalf("size field = %d want 8", sizeField)
+	}
+	if beforeIno == inoField {
+		t.Fatalf("ino field unchanged by patch: %d", inoField)
+	}
+}
+func TestVerifyIndexHashesWrongBytes(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("stat patch unsupported on windows")
+	}
+	ctx := context.Background()
+	_, dst, dstRepo := makePatchFixture(t)
+	if err := os.WriteFile(filepath.Join(dst, "tracked.txt"), []byte("wrong!\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Unix(946684800, 0)
+	if err := os.Chtimes(filepath.Join(dst, "tracked.txt"), old, old); err != nil {
+		t.Fatal(err)
+	}
+	qualified := map[string]bool{"tracked.txt": true}
+	if err := dstRepo.PatchIndexStat(ctx, dst, qualified); err != nil {
+		t.Fatal(err)
+	}
+	status := gitStatus(t, dst)
+	if strings.Contains(status, "tracked.txt") {
+		t.Fatalf("patched wrong bytes must fool status for this regression guard: %q", status)
+	}
+	mismatched, err := dstRepo.VerifyIndexHashes(ctx, dst, qualified)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(mismatched) != 1 || mismatched[0] != "tracked.txt" {
+		t.Fatalf("mismatched = %v want [tracked.txt]", mismatched)
+	}
+}
+
+func TestVerifyIndexHashesCleanAndMissing(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("stat patch unsupported on windows")
+	}
+	ctx := context.Background()
+	src, dst, dstRepo := makePatchFixture(t)
+	copyInto(t, src, dst, "tracked.txt")
+	qualified := map[string]bool{"tracked.txt": true, "sub/inner.txt": true}
+	if err := dstRepo.PatchIndexStat(ctx, dst, qualified); err != nil {
+		t.Fatal(err)
+	}
+	mismatched, err := dstRepo.VerifyIndexHashes(ctx, dst, qualified)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(mismatched) != 1 || mismatched[0] != "sub/inner.txt" {
+		t.Fatalf("mismatched = %v want [sub/inner.txt]", mismatched)
+	}
+	copyInto(t, src, dst, "sub/inner.txt")
+	if err := dstRepo.PatchIndexStat(ctx, dst, qualified); err != nil {
+		t.Fatal(err)
+	}
+	mismatched, err = dstRepo.VerifyIndexHashes(ctx, dst, qualified)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(mismatched) != 0 {
+		t.Fatalf("mismatched = %v want none", mismatched)
+	}
 }

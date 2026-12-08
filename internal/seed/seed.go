@@ -37,6 +37,7 @@ type Result struct {
 	PayloadApparent int64
 	DiskBefore      uint64
 	DiskAfter       uint64
+	fastIndexed     bool
 }
 
 func resolveFastIndex(ctx context.Context, repo gitx.Repo, req Request, logw io.Writer) bool {
@@ -61,25 +62,14 @@ func resolveFastIndex(ctx context.Context, repo gitx.Repo, req Request, logw io.
 	return v
 }
 
-func verifyFastIndex(ctx context.Context, repo gitx.Repo, qualified map[string]bool) error {
-	if len(qualified) == 0 {
-		return nil
-	}
-	status, err := repo.StatusPorcelainZ(ctx)
-	if err != nil {
-		return err
-	}
-	for rel := range qualified {
-		if code, dirty := status[rel]; dirty {
-			return fmt.Errorf("patched entry dirty: %s (%s)", rel, code)
-		}
-	}
-	return nil
-}
-
 var probeDestination = func(eng engine.Engine, dst string) error {
 	return eng.Probe(dst)
 }
+var cloneDirQualifiedFn = func(eng engine.Engine, srcRoot, dstRoot string, rels []string) (engine.Stats, error) {
+	return eng.CloneDirQualified(srcRoot, dstRoot, rels)
+}
+
+var afterClone = func(dst string) {}
 
 func isBlocked(rel string, files map[string]bool, dirs map[string]bool) bool {
 	if files[rel] {
@@ -261,10 +251,11 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 		}
 	}
 	rels = qualified
-	stats, cerr := eng.CloneDirQualified(srcRoot, dstAbs, rels)
+	stats, cerr := cloneDirQualifiedFn(eng, srcRoot, dstAbs, rels)
 	if cerr != nil {
 		fmt.Fprintf(logw, "coworktree: seed clone: %v\n", cerr)
 	}
+	afterClone(dstAbs)
 	qualifiedSet := make(map[string]bool, len(rels))
 	for _, rel := range rels {
 		qualifiedSet[rel] = true
@@ -273,20 +264,32 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 	if runtime.GOOS == "windows" {
 		fastIndex = false
 	}
+	if cerr != nil {
+		fastIndex = false
+	}
 	refreshed := false
+	fastUsed := false
+	var mismatched []string
 	if fastIndex {
 		if err := dstRepo.PatchIndexStat(ctx, dstAbs, qualifiedSet); err != nil {
 			fmt.Fprintf(logw, "coworktree: fast index: %v\n", err)
-		} else if err := verifyFastIndex(ctx, dstRepo, qualifiedSet); err != nil {
-			fmt.Fprintf(logw, "coworktree: fast index verify: %v\n", err)
+		} else if mm, verr := dstRepo.VerifyIndexHashes(ctx, dstAbs, qualifiedSet); verr != nil {
+			fmt.Fprintf(logw, "coworktree: fast index verify: %v\n", verr)
+		} else if len(mm) != 0 {
+			mismatched = mm
+			fmt.Fprintf(logw, "coworktree: fast index verify: %d entries differ\n", len(mm))
 		} else {
 			refreshed = true
+			fastUsed = true
 		}
 	}
 	if !refreshed {
 		if err := dstRepo.UpdateIndexRefresh(ctx); err != nil {
 			fmt.Fprintf(logw, "coworktree: refresh: %v\n", err)
 		}
+	}
+	for _, rel := range mismatched {
+		_ = os.Remove(filepath.Join(dstAbs, filepath.FromSlash(rel)))
 	}
 	if err := dstRepo.ResetHard(ctx); err != nil {
 		return fatal(fmt.Errorf("reset: %w", err))
@@ -320,5 +323,5 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 		}
 	}
 	after := freeBytes(dstAbs)
-	return Result{Mode: mode, Files: stats.Files, PayloadFiles: payloadRes.Files, Apparent: stats.Bytes, PayloadApparent: payloadRes.Bytes, DiskBefore: before, DiskAfter: after}, nil
+	return Result{Mode: mode, Files: stats.Files, PayloadFiles: payloadRes.Files, Apparent: stats.Bytes, PayloadApparent: payloadRes.Bytes, DiskBefore: before, DiskAfter: after, fastIndexed: fastUsed}, nil
 }
