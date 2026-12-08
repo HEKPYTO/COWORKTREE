@@ -107,13 +107,27 @@ func qualify(ctx context.Context, repo gitx.Repo, srcRoot string) ([]string, err
 	return rels, nil
 }
 
-func cleanup(ctx context.Context, srcRepo, dstRepo gitx.Repo, dstAbs, branch string, createdBranch bool) {
+func cleanup(ctx context.Context, srcRepo, dstRepo gitx.Repo, dstAbs string, createdBranches []string) {
 	_ = dstRepo.WorktreeUnlock(ctx, dstAbs)
 	_ = dstRepo.WorktreeRemove(ctx, dstAbs)
-	if createdBranch && branch != "" {
+	for _, branch := range createdBranches {
 		_ = srcRepo.BranchDelete(ctx, branch)
 	}
 	_ = os.RemoveAll(dstAbs)
+}
+
+func newBranches(ctx context.Context, repo gitx.Repo, before map[string]bool) []string {
+	after, err := repo.Branches(ctx)
+	if err != nil {
+		return nil
+	}
+	var created []string
+	for _, branch := range after {
+		if !before[branch] {
+			created = append(created, branch)
+		}
+	}
+	return created
 }
 
 func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
@@ -143,9 +157,11 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 	eng := engine.New()
 	_ = eng.Probe(dstAbs)
 	srcRepo := gitx.New(srcRoot)
-	createdBranch := false
-	if req.Branch != "" && !srcRepo.BranchExists(ctx, req.Branch) {
-		createdBranch = true
+	beforeBranches := make(map[string]bool)
+	if list, err := srcRepo.Branches(ctx); err == nil {
+		for _, branch := range list {
+			beforeBranches[branch] = true
+		}
 	}
 	commit := req.Commit
 	if commit == "" {
@@ -156,7 +172,7 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 	}
 	dstRepo := gitx.New(dstAbs)
 	fatal := func(err error) (Result, error) {
-		cleanup(ctx, srcRepo, dstRepo, dstAbs, req.Branch, createdBranch)
+		cleanup(ctx, srcRepo, dstRepo, dstAbs, newBranches(ctx, srcRepo, beforeBranches))
 		return Result{Mode: engine.Refused}, err
 	}
 	if err := dstRepo.ReadTree(ctx); err != nil {
