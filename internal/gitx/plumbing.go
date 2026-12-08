@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"unicode"
 )
 
@@ -14,11 +15,23 @@ type LsFlags struct {
 }
 
 func (r Repo) SparseCheckoutActive(ctx context.Context) (bool, error) {
-	out, err := r.Output(ctx, "config", "--get", "core.sparseCheckout")
-	if err == nil && strings.TrimSpace(string(out)) == "true" {
+	var cfgOut, gpOut []byte
+	var cfgErr, gpErr error
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		cfgOut, cfgErr = r.Output(ctx, "config", "--get", "core.sparseCheckout")
+	}()
+	go func() {
+		defer wg.Done()
+		gpOut, gpErr = r.Output(ctx, "rev-parse", "--git-path", "info/sparse-checkout")
+	}()
+	wg.Wait()
+	if cfgErr == nil && strings.TrimSpace(string(cfgOut)) == "true" {
 		return true, nil
 	}
-	gp, err := r.Output(ctx, "rev-parse", "--git-path", "info/sparse-checkout")
+	gp, err := gpOut, gpErr
 	if err != nil {
 		return false, nil
 	}
@@ -63,10 +76,11 @@ func (r Repo) StatusPorcelainZ(ctx context.Context) (map[string]string, error) {
 	return parseStatusPorcelainZ(out), nil
 }
 
-func parseLsFilesModes(data []byte) map[string]string {
-	m := make(map[string]string)
+func parseLsFilesModesFlags(data []byte) (map[string]string, map[string]LsFlags) {
+	modes := make(map[string]string)
+	flags := make(map[string]LsFlags)
 	for _, rec := range strings.Split(string(data), "\x00") {
-		if rec == "" {
+		if 2 > len(rec) {
 			continue
 		}
 		tab := strings.Index(rec, "\t")
@@ -74,43 +88,26 @@ func parseLsFilesModes(data []byte) map[string]string {
 			continue
 		}
 		fields := strings.Fields(rec[:tab])
-		if len(fields) == 0 {
+		if 2 > len(fields) {
 			continue
 		}
-		m[rec[tab+1:]] = fields[0]
-	}
-	return m
-}
-
-func (r Repo) LsFilesModes(ctx context.Context) (map[string]string, error) {
-	out, err := r.Output(ctx, "ls-files", "-s", "-z")
-	if err != nil {
-		return nil, err
-	}
-	return parseLsFilesModes(out), nil
-}
-
-func parseLsFilesFlags(data []byte) map[string]LsFlags {
-	m := make(map[string]LsFlags)
-	for _, rec := range strings.Split(string(data), "\x00") {
-		if 2 > len(rec) {
-			continue
-		}
+		path := rec[tab+1:]
 		letter := rune(rec[0])
-		m[rec[2:]] = LsFlags{
+		modes[path] = fields[1]
+		flags[path] = LsFlags{
 			SkipWorktree:    unicode.ToUpper(letter) == 'S',
 			AssumeUnchanged: unicode.IsLower(letter),
 		}
 	}
-	return m
+	return modes, flags
 }
-
-func (r Repo) LsFilesFlags(ctx context.Context) (map[string]LsFlags, error) {
-	out, err := r.Output(ctx, "ls-files", "-v", "-z")
+func (r Repo) LsFilesModesFlags(ctx context.Context) (map[string]string, map[string]LsFlags, error) {
+	out, err := r.Output(ctx, "ls-files", "-s", "-v", "-z")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return parseLsFilesFlags(out), nil
+	modes, flags := parseLsFilesModesFlags(out)
+	return modes, flags, nil
 }
 
 var attrNames = []string{"filter", "ident", "working-tree-encoding", "eol"}

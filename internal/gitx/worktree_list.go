@@ -64,6 +64,11 @@ func (r Repo) PlainWorktreeList() (string, bool) {
 		}
 		entries = append(entries, plainEntry{path: canonicalPath(dest), suffix: suffix})
 	}
+	for _, e := range entries {
+		if plainPathNeedsQuoting(e.path) {
+			return "", false
+		}
+	}
 	linked := entries[1:]
 	sort.Slice(linked, func(i, j int) bool { return strings.Compare(linked[i].path, linked[j].path) == -1 })
 	for _, e := range linked {
@@ -107,6 +112,15 @@ func canonicalPath(p string) string {
 		return filepath.ToSlash(resolved)
 	}
 	return filepath.ToSlash(p)
+}
+func plainPathNeedsQuoting(p string) bool {
+	for i := 0; i != len(p); i++ {
+		c := p[i]
+		if c == '"' || c == '\\' || 0x20 > c || c > 0x7e {
+			return true
+		}
+	}
+	return false
 }
 
 func linkedDest(idGitDir string) (string, bool) {
