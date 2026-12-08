@@ -254,6 +254,81 @@ func equalWorkClaim(r Report) string {
 	reduction := (1 - float64(oursDF)/float64(oracleDF)) * 100
 	return fmt.Sprintf("Equal-work claim: ours median df %.1f MB vs oracle %.1f MB (%.1f%% lower), ours median %.3fs vs oracle %.3fs, errors ours=%d oracle=%d, status clean ours=%v oracle=%v.", mb(oursDF), mb(oracleDF), reduction, oursMed.Seconds(), oracleMed.Seconds(), ours.Errors, oracle.Errors, ours.StatusClean, oracle.StatusClean)
 }
+func metricVals(s CompareSide, metric string) []float64 {
+	vals := make([]float64, 0)
+	switch metric {
+	case "add_wall":
+		for _, sm := range s.AddSamples {
+			vals = append(vals, sm.Seconds)
+		}
+	case "peak_rss":
+		for _, sm := range s.AddSamples {
+			vals = append(vals, float64(sm.PeakRSSBytes))
+		}
+	case "disk":
+		for _, sm := range s.AddSamples {
+			vals = append(vals, float64(sm.DFBytes))
+		}
+	case "cold_start":
+		vals = append(vals, s.ColdSamples...)
+	case "warm_start":
+		vals = append(vals, s.WarmSamples...)
+	}
+	return vals
+}
+
+func medianIQR(vals []float64, format string) string {
+	q1, med, q3, ok := quartiles(vals)
+	if !ok {
+		return "-"
+	}
+	return fmt.Sprintf(format+" ("+format+"-"+format+")", med, q1, q3)
+}
+
+func FormatCompareReport(rep CompareReport) string {
+	var ours, oracle CompareSide
+	for _, s := range rep.Sides {
+		if s.Name == "ours" {
+			ours = s
+		}
+		if s.Name == "oracle" {
+			oracle = s
+		}
+	}
+	type metric struct {
+		name   string
+		format string
+		effect *PairedEffect
+	}
+	metrics := []metric{
+		{"add_wall", "%.3f", rep.Ratios.AddWall},
+		{"peak_rss", "%.0f", rep.Ratios.PeakRSS},
+		{"cold_start", "%.3f", rep.Ratios.ColdStart},
+		{"warm_start", "%.3f", rep.Ratios.WarmStart},
+		{"disk", "%.0f", rep.Ratios.Disk},
+	}
+	var b strings.Builder
+	b.WriteString("# Compare results (ours vs oracle, paired per round)\n\n")
+	b.WriteString("| Metric | N | Ours median (IQR) | Oracle median (IQR) | Paired median ratio | 95% CI | W/T/L |\n")
+	b.WriteString("| --- | --- | --- | --- | --- | --- | --- |\n")
+	for _, m := range metrics {
+		n := 0
+		medText, ciText, wtl := "-", "-", "-"
+		if m.effect != nil {
+			n = m.effect.N
+			if m.effect.Median != nil {
+				medText = fmt.Sprintf("%.3f", *m.effect.Median)
+			}
+			if m.effect.CI95Low != nil && m.effect.CI95High != nil {
+				ciText = fmt.Sprintf("%.3f-%.3f", *m.effect.CI95Low, *m.effect.CI95High)
+			}
+			wtl = fmt.Sprintf("%d/%d/%d", m.effect.Wins, m.effect.Ties, m.effect.Losses)
+		}
+		fmt.Fprintf(&b, "| %s | %d | %s | %s | %s | %s | %s |\n", m.name, n, medianIQR(metricVals(ours, m.name), m.format), medianIQR(metricVals(oracle, m.name), m.format), medText, ciText, wtl)
+	}
+	b.WriteString("\nPaired ratios are ours/oracle per round. A claim that ours is faster or lighter requires ci95_high at or below 1.0; the pass gate uses median ratios.\n")
+	return b.String()
+}
 
 func FormatReport(r Report) string {
 	var b strings.Builder

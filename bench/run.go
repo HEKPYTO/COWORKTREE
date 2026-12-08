@@ -14,12 +14,15 @@ import (
 )
 
 type RunSample struct {
-	Seconds     time.Duration
-	DFBytes     int64
-	Tracked     int64
-	Payload     int64
-	StatusClean bool
-	WorkOK      bool
+	Seconds      time.Duration
+	DFBytes      int64
+	PeakRSSBytes int64
+	PeakRSSRaw   int64
+	PeakRSSUnit  string
+	Tracked      int64
+	Payload      int64
+	StatusClean  bool
+	WorkOK       bool
 }
 
 type SideResult struct {
@@ -111,18 +114,22 @@ func goVersion() string {
 	return runtime.Version()
 }
 
-func runTimedSide(src string, dest string, branch string, side string, ours string, oracle string) error {
+// runTimedSide runs one timed add and captures child max RSS where the side is a
+// single measured process (native/ours/oracle); copy has no single child, so RSS is 0.
+func runTimedSide(src string, dest string, branch string, side string, ours string, oracle string) measuredRun {
 	switch side {
 	case "native":
-		return execCmd(src, "git", "worktree", "add", "-b", branch, dest)
+		return runMeasured(src, "git", "worktree", "add", "-b", branch, dest)
 	case "copy":
-		return runCopySide(src, dest, branch)
+		start := time.Now()
+		err := runCopySide(src, dest, branch)
+		return measuredRun{Seconds: time.Since(start), PeakRSSUnit: rssUnit(), Err: err}
 	case "ours":
-		return execCmd(src, ours, "add", "-b", branch, dest)
+		return runMeasured(src, ours, "add", "-b", branch, dest)
 	case "oracle":
-		return execCmd(src, oracle, "add", "-b", branch, dest)
+		return runMeasured(src, oracle, "add", "-b", branch, dest)
 	}
-	return fmt.Errorf("unknown side %s", side)
+	return measuredRun{Err: fmt.Errorf("unknown side %s", side)}
 }
 
 func runCopySide(src string, dest string, branch string) error {
@@ -249,10 +256,8 @@ func collectRuns(src string, cfg FixtureConfig, sides []SideResult, ours string,
 			fail()
 			return
 		}
-		start := time.Now()
-		err = runTimedSide(src, dest, branch, side, ours, oracle)
-		elapsed := time.Since(start)
-		if err != nil {
+		m := runTimedSide(src, dest, branch, side, ours, oracle)
+		if m.Err != nil {
 			fail()
 			cleanupWorktree(src, dest, branch)
 			return
@@ -264,8 +269,11 @@ func collectRuns(src string, cfg FixtureConfig, sides []SideResult, ours string,
 			return
 		}
 		sample := verifyRun(src, dest, side, cfg)
-		sample.Seconds = elapsed
+		sample.Seconds = m.Seconds
 		sample.DFBytes = before - after
+		sample.PeakRSSBytes = m.PeakRSSBytes
+		sample.PeakRSSRaw = m.PeakRSSRaw
+		sample.PeakRSSUnit = m.PeakRSSUnit
 		if record {
 			results[idx].Samples = append(results[idx].Samples, sample)
 			if !sample.WorkOK {

@@ -20,7 +20,7 @@ type measuredRun struct {
 func rssUnit() string { return "bytes" }
 
 func rssMethodText() string {
-	return "one measured add per side; sampled peak working set via psapi GetProcessMemoryInfo polled every 1ms while child runs (windows has no rusage); bytes; may miss sub-ms peaks, same method both sides"
+	return "child max RSS captured on every timed add sample per side (no separate one-off add); sampled peak working set via psapi GetProcessMemoryInfo polled every 1ms while child runs (windows has no rusage); bytes; may miss sub-ms peaks, same method both sides; reported as per-side median and paired ratio"
 }
 
 var (

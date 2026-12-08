@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,22 +12,35 @@ import (
 	"time"
 )
 
+// PairedEffect is the per-round paired ours/oracle ratio summary for one metric.
+type PairedEffect struct {
+	N        int      `json:"n"`
+	Median   *float64 `json:"median"`
+	CI95Low  *float64 `json:"ci95_low"`
+	CI95High *float64 `json:"ci95_high"`
+	Wins     int      `json:"wins"`
+	Ties     int      `json:"ties"`
+	Losses   int      `json:"losses"`
+}
+
 type CompareRatios struct {
-	AddWall   *float64 `json:"add_wall"`
-	PeakRSS   *float64 `json:"peak_rss"`
-	ColdStart *float64 `json:"cold_start"`
-	WarmStart *float64 `json:"warm_start"`
-	Disk      *float64 `json:"disk"`
-	Max       *float64 `json:"max_ratio"`
+	AddWall   *PairedEffect `json:"add_wall"`
+	PeakRSS   *PairedEffect `json:"peak_rss"`
+	ColdStart *PairedEffect `json:"cold_start"`
+	WarmStart *PairedEffect `json:"warm_start"`
+	Disk      *PairedEffect `json:"disk"`
+	Max       *float64      `json:"max_ratio"`
 }
 
 type CompareSample struct {
-	Seconds     float64 `json:"seconds"`
-	DFBytes     int64   `json:"df_bytes"`
-	Tracked     int64   `json:"tracked"`
-	Payload     int64   `json:"payload"`
-	StatusClean bool    `json:"status_clean"`
-	WorkOK      bool    `json:"work_ok"`
+	Seconds      float64 `json:"seconds"`
+	DFBytes      int64   `json:"df_bytes"`
+	PeakRSSBytes int64   `json:"peak_rss_bytes"`
+	PeakRSSRaw   int64   `json:"peak_rss_raw"`
+	Tracked      int64   `json:"tracked"`
+	Payload      int64   `json:"payload"`
+	StatusClean  bool    `json:"status_clean"`
+	WorkOK       bool    `json:"work_ok"`
 }
 
 type compareFixture struct {
@@ -38,29 +52,25 @@ type compareFixture struct {
 }
 
 type CompareSide struct {
-	Name              string          `json:"name"`
-	Binary            string          `json:"binary"`
-	BinarySHA256      string          `json:"binary_sha256,omitempty"`
-	AddMedianSeconds  *float64        `json:"add_median_seconds"`
-	AddSamples        []CompareSample `json:"add_samples"`
-	AddMedianDFBytes  *int64          `json:"add_median_df_bytes"`
-	Errors            int             `json:"errors"`
-	StatusClean       bool            `json:"status_clean"`
-	WorkOK            bool            `json:"work_ok"`
-	PeakRSSBytes      *int64          `json:"peak_rss_bytes"`
-	PeakRSSRaw        *int64          `json:"peak_rss_raw"`
-	PeakRSSUnit       string          `json:"peak_rss_unit,omitempty"`
-	PeakRSSRunSeconds *float64        `json:"peak_rss_run_seconds"`
-	PeakRSSWorkOK     bool            `json:"peak_rss_work_ok"`
-	ListSeconds       []float64       `json:"list_seconds"`
-	ListOK            bool            `json:"list_ok"`
-	ColdStartSeconds  *float64        `json:"cold_start_seconds"`
-	WarmStartSeconds  *float64        `json:"warm_start_seconds"`
-	Error             string          `json:"error,omitempty"`
+	Name               string          `json:"name"`
+	Binary             string          `json:"binary"`
+	BinarySHA256       string          `json:"binary_sha256,omitempty"`
+	AddMedianSeconds   *float64        `json:"add_median_seconds"`
+	AddSamples         []CompareSample `json:"add_samples"`
+	AddMedianDFBytes   *int64          `json:"add_median_df_bytes"`
+	Errors             int             `json:"errors"`
+	StatusClean        bool            `json:"status_clean"`
+	WorkOK             bool            `json:"work_ok"`
+	PeakRSSMedianBytes *int64          `json:"peak_rss_median_bytes"`
+	PeakRSSUnit        string          `json:"peak_rss_unit,omitempty"`
+	ColdSamples        []float64       `json:"cold_samples"`
+	WarmSamples        []float64       `json:"warm_samples"`
+	ListOK             bool            `json:"list_ok"`
+	Error              string          `json:"error,omitempty"`
 }
 
 func (s CompareSide) correctnessOK() bool {
-	return s.WorkOK && s.PeakRSSWorkOK && s.ListOK && s.Errors == 0 && s.Error == ""
+	return s.WorkOK && s.ListOK && s.Errors == 0 && s.Error == ""
 }
 
 type CompareReport struct {
@@ -105,17 +115,94 @@ func ratioPtr(ours, oracle float64) *float64 {
 }
 
 func computeMaxRatio(r CompareRatios) (float64, bool) {
-	vals := []*float64{r.AddWall, r.PeakRSS, r.ColdStart, r.WarmStart, r.Disk}
+	vals := []*PairedEffect{r.AddWall, r.PeakRSS, r.ColdStart, r.WarmStart, r.Disk}
 	m := 0.0
 	for i, v := range vals {
-		if v == nil {
+		if v == nil || v.Median == nil {
 			return 0, false
 		}
-		if i == 0 || *v > m {
-			m = *v
+		if i == 0 || *v.Median > m {
+			m = *v.Median
 		}
 	}
 	return m, true
+}
+
+const bootstrapResamples = 10000
+
+func percentileOf(sorted []float64, p float64) float64 {
+	if len(sorted) == 0 {
+		return 0
+	}
+	if len(sorted) == 1 {
+		return sorted[0]
+	}
+	pos := p * float64(len(sorted)-1)
+	lo := int(pos)
+	hi := lo + 1
+	if hi >= len(sorted) {
+		return sorted[len(sorted)-1]
+	}
+	return sorted[lo] + (pos-float64(lo))*(sorted[hi]-sorted[lo])
+}
+
+func quartiles(vals []float64) (q1, med, q3 float64, ok bool) {
+	if len(vals) == 0 {
+		return 0, 0, 0, false
+	}
+	sorted := make([]float64, len(vals))
+	copy(sorted, vals)
+	sort.Float64s(sorted)
+	return percentileOf(sorted, 0.25), percentileOf(sorted, 0.5), percentileOf(sorted, 0.75), true
+}
+
+func bootstrapMedianCI(ratios []float64) (lo, hi float64) {
+	rng := rand.New(rand.NewPCG(1, 2))
+	boot := make([]float64, bootstrapResamples)
+	sample := make([]float64, len(ratios))
+	for i := range boot {
+		for j := range sample {
+			sample[j] = ratios[rng.IntN(len(ratios))]
+		}
+		boot[i] = medianFloats(sample)
+	}
+	sort.Float64s(boot)
+	return percentileOf(boot, 0.025), percentileOf(boot, 0.975)
+}
+
+// pairedEffect computes per-round ours/oracle ratios, their median, a deterministic
+// percentile-bootstrap 95% CI for that median, and wins/ties/losses (ratio <1 is a win).
+// Pairs with a non-positive oracle or a negative ours value are excluded.
+func pairedEffect(ours, oracle []float64) *PairedEffect {
+	n := len(ours)
+	if len(oracle) < n {
+		n = len(oracle)
+	}
+	ratios := make([]float64, 0, n)
+	eff := &PairedEffect{}
+	for i := 0; i < n; i++ {
+		r, ok := ratioOf(ours[i], oracle[i])
+		if !ok {
+			continue
+		}
+		ratios = append(ratios, r)
+		switch {
+		case r < 1:
+			eff.Wins++
+		case r == 1:
+			eff.Ties++
+		default:
+			eff.Losses++
+		}
+	}
+	eff.N = len(ratios)
+	if len(ratios) == 0 {
+		return eff
+	}
+	med := medianFloats(ratios)
+	lo, hi := bootstrapMedianCI(ratios)
+	eff.Median, eff.CI95Low, eff.CI95High = &med, &lo, &hi
+	return eff
 }
 
 func comparePass(r CompareRatios, correctnessOK bool) bool {
@@ -201,11 +288,12 @@ func stageBinary(srcBin, dir string) (string, error) {
 
 func compareMethods(runs, warmup int) map[string]string {
 	return map[string]string{
-		"add_wall":    fmt.Sprintf("median of %d timed add runs per side after %d discarded warmups, side order counterbalanced per round (reversed on odd rounds), fresh dest+branch per run, same generated fixture repo (existing collectRuns)", runs, warmup),
+		"add_wall":    fmt.Sprintf("%d timed add runs per side after %d discarded warmups, paired by round; side order counterbalanced per round (reversed on odd rounds), fresh dest+branch per run, same generated fixture repo (existing collectRuns)", runs, warmup),
 		"peak_rss":    rssMethodText(),
-		"cold_start":  "first `git coworktree list` per side in a fresh generated fixture repo, PATH staged with that side as git-coworktree; wall includes git spawning coworktree; list_seconds[0]; calls interleaved per round with alternating side order",
-		"warm_start":  "median of warm list samples list_seconds[1:10] (calls 2-10) in same fresh repo, interleaved with alternating side order per round",
-		"disk":        "median free-space delta per timed add run: freeBytes(dest runs dir) before minus after run (statfs via internal/disk on unix, GetDiskFreeSpaceEx on windows), existing harness; same fixture both sides; negative median (volume noise) clamped to 0 for ratio only, raw samples recorded",
+		"cold_start":  fmt.Sprintf("first `git coworktree list` in each of %d fresh generated fixture repos per side (one cold sample per repo), PATH staged with that side as git-coworktree; wall includes git spawning coworktree; rounds interleaved with alternating side order", runs),
+		"warm_start":  "per-round median of warm list calls 2-10 in that round's fresh repo (paired per round), interleaved with alternating side order per round",
+		"statistics":  "per-round paired ratios ours/oracle per metric; report median ratio, deterministic percentile-bootstrap 95% CI (fixed seed, 10000 resamples), wins/ties/losses, and per-side median/IQR; unpaired means never compared. Pass gate uses correctness and median ratios (max_ratio over medians); a claim that ours is faster/lighter requires the CI upper bound ci95_high at or below 1.0",
+		"disk":        "free-space delta per timed add run: freeBytes(dest runs dir) before minus after run (statfs via internal/disk on unix, GetDiskFreeSpaceEx on windows), existing harness; same fixture both sides; negative values (volume noise) clamped to 0 for paired ratios only, raw samples recorded",
 		"load":        "loadAverage() parses uptime load averages (unix) before first timed run and after last; windows records unknown",
 		"correctness": "verifyRun per add: git status --porcelain empty, tracked regular count equals fixture tracked, payload regular count equals ExpectedPayloadRegular, sha256 hashTreeEqual of tracked src and payload node_modules against source fixture",
 		"tempdir":     "os.MkdirTemp under TMPDIR (default); set TMPDIR to target APFS volume for APFS runs",
