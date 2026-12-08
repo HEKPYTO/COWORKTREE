@@ -1,7 +1,7 @@
 # git-coworktree
 
 [![Go](https://img.shields.io/badge/go-1.27-blue)](https://go.dev)
-[![CI](https://github.com/HEKPYTO/COWORKTREE/actions/workflows/ci.yml/badge.svg)](https://github.com/HEKPYTO/COWORKTREE/actions/workflows/ci.yml)
+[![CI](https://github.com/HEKPYTO/GIT-COWORKTREE/actions/workflows/ci.yml/badge.svg)](https://github.com/HEKPYTO/GIT-COWORKTREE/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
 `git worktree` with copy-on-write checkouts. Cross-platform, clean-room,
@@ -14,8 +14,9 @@ to an honest full copy. Opt-in `list --sizes` and dry-run `prune`
 extensions report sizes and candidates without removing anything. The
 Claude `WorktreeCreate` hook adapter replaces native worktree creation
 for Claude sessions. Shell completions cover bash, zsh, and fish, and CI
-runs on macOS, Linux, and Windows. Benchmarks make no disk or speed
-claim: disk sample ranges overlap and time is parity at best.
+runs on macOS, Linux, and Windows. Benchmarks publish per-metric
+ours/incumbent ratios and pass/fail verdicts against a 1.0 gate; the
+current table is under Benchmark below.
 
 ## Features
 
@@ -60,20 +61,47 @@ claim: disk sample ranges overlap and time is parity at best.
   Dirty worktrees are always refused.
 - Claude `WorktreeCreate` hook adapter (`claude-worktree-create`):
   stdin JSON in, seeded worktree path as the last stdout line.
-- Live ReFS duplicate-extents runtime is unverified on a real ReFS
-  host. Probe failure always falls back to a labelled full copy and
-  never claims a reflink.
+- CI proves the ReFS path: the `windows-refs` job creates a ReFS VHD
+  and requires a reflinked smoke PASS. It fails if ReFS is unavailable
+  and never skips. Probe failure always falls back to a labelled full
+  copy and never claims a reflink.
 - Shell completions: `git coworktree completion bash`, `zsh`, or `fish`
   prints a completion script (see Quick start).
 
 ## Quick start
+
+Prerequisites: Git 2.36 or newer, a clean source tree, and Go 1.27 if
+you build from source.
+
+Install a prebuilt v0.1.0 release asset (darwin, linux, windows;
+amd64 and arm64). Example, darwin arm64:
+
+```sh
+curl -LO https://github.com/HEKPYTO/GIT-COWORKTREE/releases/download/v0.1.0/git-coworktree_0.1.0_darwin_arm64.tar.gz
+curl -LO https://github.com/HEKPYTO/GIT-COWORKTREE/releases/download/v0.1.0/git-coworktree_0.1.0_checksums.txt
+grep darwin_arm64 git-coworktree_0.1.0_checksums.txt | shasum -a 256 -c -
+tar -xzf git-coworktree_0.1.0_darwin_arm64.tar.gz
+install -m 0755 git-coworktree_0.1.0_darwin_arm64/git-coworktree ~/.local/bin/
+```
+
+Install the binary in a directory on `PATH` (`~/.local/bin/` in the
+example). Linux amd64 is `git-coworktree_0.1.0_linux_amd64.tar.gz`.
+Windows is `git-coworktree_0.1.0_windows_amd64.zip`: expand it and add
+the folder containing `git-coworktree.exe` to `PATH`. Verify any
+download against `git-coworktree_0.1.0_checksums.txt` before use.
+
+Or build from source (development):
 
 ```sh
 go build -o git-coworktree ./cmd/git-coworktree
 export PATH="$PWD:$PATH"          # Windows: add the directory to PATH
 git coworktree add ../wt-feature -b feature
 git -C ../wt-feature status
+git coworktree version
 ```
+
+`git coworktree version` prints `git-coworktree 0.1.0 (COMMIT)` for a
+release build and `git-coworktree dev (dev)` for a source build.
 
 A successful add prints one line:
 
@@ -82,10 +110,13 @@ A successful add prints one line:
 ```
 
 `git coworktree list` prints exactly the same text as `git worktree list`.
-Plain `list` uses a native fast path only for ordinary repositories with
-no `core.abbrev`, `core.worktree`, or true `core.bare` config in any scope
-and no detached, locked, bare, or prunable worktrees; every other case
-goes through native git.
+Plain `list` uses a native fast path only when none of these apply: git
+path or config environment overrides, config includes
+(`include.path`/`includeIf`) or unreadable config, an unusual
+common-directory layout, `core.abbrev`, `core.quotePath`,
+`core.worktree`, or true `core.bare` config in any scope, or detached,
+locked, bare, or prunable worktrees. Every other case calls native git,
+so output stays byte-identical.
 
 Opt-in lifecycle commands report without changing native behavior:
 
@@ -135,7 +166,9 @@ hook sees the complete seeded tree including payload. A successful add
 prints one report line to stdout; notices go to stderr. On failure the
 destination, the branch created by that run, staging, and stale
 worktree admin entries are removed; a pre-existing destination is
-never removed. The Claude `WorktreeCreate` adapter is the separate
+never removed. A hard kill mid-add can leave a seeding marker plus a
+locked admin record; the next add to that destination reclaims them.
+The Claude `WorktreeCreate` adapter is the separate
 `claude-worktree-create` subcommand.
 
 ## Benchmark
@@ -154,16 +187,23 @@ All metrics: lower is better. Bold marks the best value per metric.
 | Warm list, median | **8.7 ms** | 13.8 ms | 0.628 |
 | `df` delta, median | **1.21 MB** | 1.36 MB | 0.888 |
 
-Add wall, peak RSS, and cold list pass the 1.0 gate in this run by less
-than 1, 1, and 10 percent, so treat them as parity, not proven gains.
-Cold list and peak RSS are single samples per side; cold list also pays
-the first-exec scan of a freshly staged binary on both sides (about
-100 ms in isolation, with wide spread). The warm list gain repeats
-across runs (ratios 0.56 to 0.65). The pre-change baseline on this host
-failed the gate (add wall 0.897, peak RSS 1.058, cold list 0.302, warm
-list 1.021, `df` 0.860). Native `git worktree add` places tracked files
-only, so its disk number is not comparable. Full protocol, harness, and
-raw data: [`bench/README.md`](bench/README.md).
+Final quiesced figures replace this table after the release gate.
+
+All five ratios pass the 1.0 gate in this run. The add wall (0.996),
+peak RSS (0.997), and cold list (0.901) margins are narrow, so treat
+those three as near-parity rather than proven gains; warm list (0.628)
+and `df` (0.888) margins are wide. Cold list and peak RSS are single
+samples per side; cold list also pays the first-exec scan of a freshly
+staged binary on both sides (about 100 ms in isolation, with wide
+spread). The warm list gain repeats across runs (ratios 0.56 to 0.65).
+The pre-change baseline on this host failed the gate (add wall 0.897,
+peak RSS 1.058, cold list 0.302, warm list 1.021, `df` 0.860); its
+archived comparison JSON is pending and will be cited here once the final
+quiesced run lands. Native `git worktree add` places tracked files
+only, so its disk number is not comparable. Full protocol and harness:
+[`bench/README.md`](bench/README.md). The final results file
+(`bench/results-YYYYMMDD-os.md`) and the comparison JSON it links land
+with the quiesced release-gate run.
 
 ## Build and test
 
@@ -182,15 +222,19 @@ GOOS=linux GOARCH=amd64 go build ./...
 
 ## CI
 
-CI runs with `permissions: contents: read` and no secrets on macOS,
-Linux, and Windows. The `linux-btrfs` and `linux-xfs` jobs run the
-loopback probe in `.github/scripts/probe-fs.sh`: when the runner lacks
-the format tool, sudo, or loop-mount permission it records `SKIP` and
-exits 0, so a green job alone is not filesystem proof. A `markdown`
-job fails when a tracked markdown file's basename is not `README.md`,
-`SKILL.md`.
-Third-party actions are pinned to major-version tags, not full commit
-SHAs; pinning needs network verification.
+CI runs with `permissions: contents: read` and no secrets. Eight
+checks are required: `macos`, `linux`, `windows`, `windows-ntfs`,
+`windows-refs`, `markdown`, `linux-btrfs`, and `linux-xfs`. Branch
+protection requires all eight, is strict, allows no force push or
+deletion, and enforces admins. `windows-ntfs` covers ACL deny and
+read-only files, symlink privilege, long paths, and case-only renames.
+`windows-refs` creates a ReFS VHD and requires a reflinked smoke PASS;
+it fails if ReFS is unavailable and never skips. The `linux-btrfs` and
+`linux-xfs` jobs loop-mount their filesystems and require a reflinked
+PASS; there is no `SKIP` path, so a green job is filesystem proof. A
+`markdown` job fails when a tracked markdown file's basename is not
+`README.md` or `SKILL.md`. Third-party actions are pinned to full
+commit SHAs.
 
 ## Agent skill
 
