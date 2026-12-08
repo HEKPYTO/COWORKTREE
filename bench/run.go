@@ -156,7 +156,7 @@ func cleanupWorktree(src string, dest string, branch string) {
 }
 
 func expectedPayloadFor(side string, cfg FixtureConfig) int64 {
-	if side == "oracle" {
+	if side == "oracle" || side == "ours" {
 		return ExpectedPayloadRegular(cfg)
 	}
 	return 0

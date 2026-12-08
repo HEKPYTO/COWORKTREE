@@ -112,7 +112,7 @@ func main() {
 	}
 	oursSide := SideResult{Name: "ours", Binary: "not run", NotRun: true}
 	if resolveBinary(*ours) {
-		oursSide = SideResult{Name: "ours", Binary: *ours}
+		oursSide = SideResult{Name: "ours", Binary: *ours, PayloadPlaced: true}
 	}
 	sides := []SideResult{
 		{Name: "native", Binary: gitLabel},
