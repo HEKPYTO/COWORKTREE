@@ -28,6 +28,15 @@ func TestRunCompletionShells(t *testing.T) {
 		if !strings.Contains(stdout.String(), "claude-worktree-create") {
 			t.Fatalf("completion %s missing subcommand: %q", tc.shell, stdout.String())
 		}
+		for i, line := range strings.Split(stdout.String(), "\n") {
+			if !strings.HasPrefix(line, "#") {
+				continue
+			}
+			if tc.shell == "zsh" && i == 0 && line == "#compdef git-coworktree" {
+				continue
+			}
+			t.Fatalf("completion %s has comment line: %q", tc.shell, line)
+		}
 	}
 }
 
