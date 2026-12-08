@@ -64,6 +64,10 @@ _git_coworktree "$@"
 `
 
 const fishCompletion = `complete -c git-coworktree -f
+function __git_coworktree_tokens
+    set -l tokens (commandline -poc)
+    test "$tokens[1]" = git; and test "$tokens[2]" = coworktree
+end
 complete -c git-coworktree -n "__fish_use_subcommand" -a "add completion doctor list prune claude-worktree-create"
 complete -c git-coworktree -n "__fish_seen_subcommand_from add" -s b -x -d "Branch name"
 complete -c git-coworktree -n "__fish_seen_subcommand_from add" -s B -x -d "Force-create branch"
@@ -77,19 +81,19 @@ complete -c git-coworktree -n "__fish_seen_subcommand_from prune" -l merged -d "
 complete -c git-coworktree -n "__fish_seen_subcommand_from prune" -l older-than -x -d "Older than duration"
 complete -c git-coworktree -n "__fish_seen_subcommand_from prune" -l max-size -x -d "Maximum size in bytes"
 complete -c git-coworktree -n "__fish_seen_subcommand_from completion" -a "bash zsh fish"
-complete -c git -n "__fish_seen_subcommand_from coworktree; and not __fish_seen_subcommand_from add completion doctor list prune claude-worktree-create" -a "add completion doctor list prune claude-worktree-create"
-complete -c git -n "__fish_seen_subcommand_from coworktree add" -s b -x -d "Branch name"
-complete -c git -n "__fish_seen_subcommand_from coworktree add" -s B -x -d "Force-create branch"
-complete -c git -n "__fish_seen_subcommand_from coworktree add" -s f -l force -d "Force"
-complete -c git -n "__fish_seen_subcommand_from coworktree add" -l detach -d "Detach HEAD"
-complete -c git -n "__fish_seen_subcommand_from coworktree add" -l strict -d "Require reflink"
-complete -c git -n "__fish_seen_subcommand_from coworktree add" -l no-fast-index -d "Disable fast index"
-complete -c git -n "__fish_seen_subcommand_from coworktree list" -l sizes -d "Show sizes"
-complete -c git -n "__fish_seen_subcommand_from coworktree prune" -l dry-run -d "Dry run"
-complete -c git -n "__fish_seen_subcommand_from coworktree prune" -l merged -d "Merged branches only"
-complete -c git -n "__fish_seen_subcommand_from coworktree prune" -l older-than -x -d "Older than duration"
-complete -c git -n "__fish_seen_subcommand_from coworktree prune" -l max-size -x -d "Maximum size in bytes"
-complete -c git -n "__fish_seen_subcommand_from coworktree completion" -a "bash zsh fish"
+complete -c git -n "__git_coworktree_tokens; and not __fish_seen_subcommand_from add completion doctor list prune claude-worktree-create" -a "add completion doctor list prune claude-worktree-create"
+complete -c git -n "__git_coworktree_tokens; and __fish_seen_subcommand_from add" -s b -x -d "Branch name"
+complete -c git -n "__git_coworktree_tokens; and __fish_seen_subcommand_from add" -s B -x -d "Force-create branch"
+complete -c git -n "__git_coworktree_tokens; and __fish_seen_subcommand_from add" -s f -l force -d "Force"
+complete -c git -n "__git_coworktree_tokens; and __fish_seen_subcommand_from add" -l detach -d "Detach HEAD"
+complete -c git -n "__git_coworktree_tokens; and __fish_seen_subcommand_from add" -l strict -d "Require reflink"
+complete -c git -n "__git_coworktree_tokens; and __fish_seen_subcommand_from add" -l no-fast-index -d "Disable fast index"
+complete -c git -n "__git_coworktree_tokens; and __fish_seen_subcommand_from list" -l sizes -d "Show sizes"
+complete -c git -n "__git_coworktree_tokens; and __fish_seen_subcommand_from prune" -l dry-run -d "Dry run"
+complete -c git -n "__git_coworktree_tokens; and __fish_seen_subcommand_from prune" -l merged -d "Merged branches only"
+complete -c git -n "__git_coworktree_tokens; and __fish_seen_subcommand_from prune" -l older-than -x -d "Older than duration"
+complete -c git -n "__git_coworktree_tokens; and __fish_seen_subcommand_from prune" -l max-size -x -d "Maximum size in bytes"
+complete -c git -n "__git_coworktree_tokens; and __fish_seen_subcommand_from completion" -a "bash zsh fish"
 `
 
 func runCompletion(args []string, stdout, stderr io.Writer) int {
