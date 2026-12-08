@@ -78,6 +78,22 @@ func main() {
 		fmt.Fprintln(os.Stderr, "-warmup must not be negative")
 		os.Exit(2)
 	}
+	checks := []struct {
+		name string
+		bad  bool
+	}{
+		{"-tracked must be >= 1", 1 > cfg.Tracked},
+		{"-payload must be >= 1", 1 > cfg.Payload},
+		{"-tracked-bytes must be > 0", 0 >= cfg.TrackedBytes},
+		{"-payload-bytes must be > 0", 0 >= cfg.PayloadBytes},
+		{"-sparse-bytes must be >= 0", 0 > cfg.SparseBytes},
+	}
+	for _, check := range checks {
+		if check.bad {
+			fmt.Fprintln(os.Stderr, check.name)
+			os.Exit(2)
+		}
+	}
 	tmpRoot, err := os.MkdirTemp("", "coworktree-bench-*")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -104,7 +120,10 @@ func main() {
 		oursSide,
 		oracleSide(*oracle),
 	}
-	freeStart, _ := freeBytes(tmpRoot)
+	freeStart, freeErr := freeBytes(tmpRoot)
+	if freeErr != nil {
+		fmt.Fprintf(os.Stderr, "free bytes at start: %v\n", freeErr)
+	}
 	results := collectRuns(src, cfg, sides, *ours, *oracle, *warmup, *runs, tmpRoot)
 	now := time.Now()
 	hostname, _ := os.Hostname()
