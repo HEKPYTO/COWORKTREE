@@ -73,17 +73,26 @@ else
   fail "no SHA-256 verifier found"
 fi
 
+host_arch=
 case "$(uname -s)" in
   Darwin) host_os=darwin ;;
   Linux) host_os=linux ;;
-  MINGW*|MSYS*|CYGWIN*) host_os=windows ;;
+  MINGW*|MSYS*|CYGWIN*)
+    host_os=windows
+    case "${PROCESSOR_ARCHITEW6432:-${PROCESSOR_ARCHITECTURE:-}}" in
+      ARM64) host_arch=arm64 ;;
+      AMD64|EM64T) host_arch=amd64 ;;
+    esac
+    ;;
   *) fail "unsupported host os: $(uname -s)" ;;
 esac
-case "$(uname -m)" in
-  arm64|aarch64) host_arch=arm64 ;;
-  x86_64|amd64) host_arch=amd64 ;;
-  *) fail "unsupported host arch: $(uname -m)" ;;
-esac
+if [ -z "$host_arch" ]; then
+  case "$(uname -m)" in
+    arm64|aarch64) host_arch=arm64 ;;
+    x86_64|amd64) host_arch=amd64 ;;
+    *) fail "unsupported host arch: $(uname -m)" ;;
+  esac
+fi
 host="$host_os/$host_arch"
 
 if [ -z "$target" ]; then
@@ -104,19 +113,6 @@ else
   binary_name=git-coworktree
 fi
 
-if [ -n "$skip_reason" ]; then
-  {
-    printf 'mode skip\n'
-    printf 'target %s\n' "$target"
-    printf 'host %s\n' "$host"
-    printf 'archive %s\n' "$archive"
-    printf 'reason %s\n' "$skip_reason"
-  } >"$download_dir/smoke.txt"
-  exit 0
-fi
-
-[ "$target" = "$host" ] || fail "target $target is not native on $host; pass a skip reason"
-
 extract_dir="$download_dir/extracted-$target_os-$target_arch"
 mkdir -p "$extract_dir"
 case "$archive" in
@@ -125,7 +121,24 @@ case "$archive" in
 esac
 
 binary="$extract_dir/git-coworktree_${version}_${target_os}_${target_arch}/$binary_name"
-[ -f "$binary" ] || fail "binary not found: $binary"
+[ -s "$binary" ] || fail "binary missing or empty: $binary"
+
+if [ -n "$skip_reason" ]; then
+  {
+    printf 'mode skip\n'
+    printf 'target %s\n' "$target"
+    printf 'host %s\n' "$host"
+    printf 'archive %s\n' "$archive"
+    printf 'extract ok\n'
+    printf 'execution skipped\n'
+    printf 'reason %s\n' "$skip_reason"
+  } >"$download_dir/smoke.txt"
+  printf 'extracted %s; execution skipped\n' "$target"
+  exit 0
+fi
+
+[ "$target" = "$host" ] || fail "target $target is not native on $host; pass a skip reason"
+
 if [ "$target_os" != windows ]; then
   chmod +x "$binary" || fail "cannot set executable bit: $binary"
 fi
@@ -142,6 +155,7 @@ esac
   printf 'target %s\n' "$target"
   printf 'host %s\n' "$host"
   printf 'archive %s\n' "$archive"
+  printf 'extract ok\n'
   printf 'command %s version\n' "$binary"
   printf 'output %s\n' "$first_line"
 } >"$download_dir/smoke.txt"
