@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -382,7 +383,11 @@ func TestRunLifecycleAndHookDispatch(t *testing.T) {
 	if !strings.HasPrefix(stdout.String(), "path\tverdict\treason\tapparent_bytes\tdisk_bytes\n") {
 		t.Fatalf("prune output = %q", stdout.String())
 	}
-	input := `{"hook_event_name":"WorktreeCreate","cwd":"` + repo + `","name":"clihk"}`
+	inputData, err := json.Marshal(map[string]string{"hook_event_name": "WorktreeCreate", "cwd": repo, "name": "clihk"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := string(inputData)
 	stdout.Reset()
 	stderr.Reset()
 	code = Run(context.Background(), []string{"claude-worktree-create"}, strings.NewReader(input), &stdout, &stderr)
