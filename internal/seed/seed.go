@@ -323,8 +323,14 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 		}
 	}
 	dstExisted := false
-	if _, err := os.Stat(dstAbs); err == nil {
+	dstEmptyDir := false
+	var dstPerm os.FileMode
+	if info, err := os.Lstat(dstAbs); err == nil {
 		dstExisted = true
+		if info.IsDir() {
+			dstEmptyDir = true
+			dstPerm = info.Mode().Perm()
+		}
 	}
 	addErr := worktreeAddFn(ctx, srcRepo, dstAbs, req.Commit,
 		req.Branch, req.BranchForce, req.Detach, req.Force)
@@ -337,8 +343,8 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 				_ = srcRepo.WorktreePrune(cctx)
 			}
 		}
-		if req.Branch != "" && branchesKnown && !beforeBranches[req.Branch] {
-			_ = srcRepo.BranchDelete(cctx, req.Branch)
+		for _, branch := range newBranches(cctx, srcRepo, beforeBranches, branchesKnown) {
+			_ = srcRepo.BranchDelete(cctx, branch)
 		}
 		if !dstExisted {
 			if _, serr := os.Lstat(dstAbs); serr == nil && !isRegisteredWorktree(cctx, srcRepo, dstAbs) {
@@ -355,6 +361,9 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 		created := newBranches(cctx, srcRepo, beforeBranches, branchesKnown)
 		cancel()
 		cleanup(ctx, srcRepo, dstAbs, created, true)
+		if dstEmptyDir {
+			_ = os.MkdirAll(dstAbs, dstPerm)
+		}
 		return Result{Mode: engine.Refused}, err
 	}
 	if err := dstRepo.ReadTree(ctx); err != nil {
