@@ -112,7 +112,7 @@ func main() {
 	}
 	oursSide := SideResult{Name: "ours", Binary: "not run", NotRun: true}
 	if resolveBinary(*ours) {
-		oursSide = SideResult{Name: "ours", Binary: *ours}
+		oursSide = SideResult{Name: "ours", Binary: *ours, PayloadPlaced: true}
 	}
 	sides := []SideResult{
 		{Name: "native", Binary: gitLabel},
@@ -124,7 +124,9 @@ func main() {
 	if freeErr != nil {
 		fmt.Fprintf(os.Stderr, "free bytes at start: %v\n", freeErr)
 	}
+	loadBefore := loadAverage()
 	results := collectRuns(src, cfg, sides, *ours, *oracle, *warmup, *runs, tmpRoot)
+	loadAfter := loadAverage()
 	now := time.Now()
 	hostname, _ := os.Hostname()
 	outPath := *out
@@ -132,19 +134,20 @@ func main() {
 		outPath = filepath.Join("bench", fmt.Sprintf("results-%s-%s.md", now.Format("20060102"), runtime.GOOS))
 	}
 	report := Report{
-		Date:      now.Format("2006-01-02"),
-		OS:        runtime.GOOS + "/" + runtime.GOARCH,
-		Machine:   hostname,
-		Cores:     coreCount(),
-		Load:      loadAverage(),
-		Git:       gitVersion(),
-		Go:        goVersion(),
-		FreeStart: freeStart,
-		Fixture:   cfg,
-		Runs:      *runs,
-		Warmup:    *warmup,
-		Regen:     regenCommand(*runs, *warmup, *ours, *oracle, cfg, *out),
-		Sides:     results,
+		Date:       now.Format("2006-01-02"),
+		OS:         runtime.GOOS + "/" + runtime.GOARCH,
+		Machine:    hostname,
+		Cores:      coreCount(),
+		LoadBefore: loadBefore,
+		LoadAfter:  loadAfter,
+		Git:        gitVersion(),
+		Go:         goVersion(),
+		FreeStart:  freeStart,
+		Fixture:    cfg,
+		Runs:       *runs,
+		Warmup:     *warmup,
+		Regen:      regenCommand(*runs, *warmup, *ours, *oracle, cfg, *out),
+		Sides:      results,
 	}
 	text := FormatReport(report)
 	if err := os.WriteFile(outPath, []byte(text), 0o644); err != nil {

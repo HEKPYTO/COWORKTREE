@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -31,6 +32,10 @@ func TestParseAddValid(t *testing.T) {
 		[]string{"--force", "wt-path"})
 	if !ok || !req.Force {
 		t.Fatalf("force req = %+v ok=%v", req, ok)
+	}
+	req, ok = parseAdd([]string{"--strict", "wt-path"})
+	if !ok || !req.Strict {
+		t.Fatalf("strict req = %+v ok=%v", req, ok)
 	}
 }
 
@@ -136,7 +141,7 @@ func TestRunAddReportFormat(t *testing.T) {
 	if !strings.HasPrefix(line, "(reflinked)") && !strings.HasPrefix(line, "(full copy)") {
 		t.Fatalf("report prefix = %q", line)
 	}
-	if !strings.Contains(line, "files=1") || !strings.Contains(line, "apparent=6B") || !strings.Contains(line, "disk=") {
+	if !strings.Contains(line, "files=1") || !strings.Contains(line, "payload_files=0") || !strings.Contains(line, "apparent=6B") || !strings.Contains(line, "payload_apparent=0B") || !strings.Contains(line, "disk=") {
 		t.Fatalf("report = %q", line)
 	}
 	status := runGit(t, dst, "status", "--porcelain")
@@ -208,5 +213,133 @@ func TestRunAddFailureExitsNonzero(t *testing.T) {
 	}
 	if !strings.Contains(stdout.String(), "(refused)") {
 		t.Fatalf("stdout = %q want (refused) line", stdout.String())
+	}
+}
+
+func TestRunDoctor(t *testing.T) {
+	repo := makeRepo(t)
+	chdir(t, repo)
+	var stdout, stderr bytes.Buffer
+	code := Run(context.Background(), []string{"doctor"}, strings.NewReader(""), &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("doctor code = %d stderr=%q stdout=%q", code, stderr.String(), stdout.String())
+	}
+	out := stdout.String()
+	wantSource := repo
+	if resolved, err := filepath.EvalSymlinks(repo); err == nil {
+		wantSource = resolved
+	}
+	if !strings.Contains(out, "git version:") || !strings.Contains(out, "strict: false") || !strings.Contains(out, wantSource) {
+		t.Fatalf("doctor output = %q", out)
+	}
+	if !strings.Contains(out, "reflinked") && !strings.Contains(out, "full copy") {
+		t.Fatalf("doctor output missing probe result: %q", out)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	code = Run(context.Background(), []string{"doctor", repo}, strings.NewReader(""), &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("doctor path code = %d stderr=%q", code, stderr.String())
+	}
+	outside := t.TempDir()
+	chdir(t, outside)
+	stdout.Reset()
+	stderr.Reset()
+	code = Run(context.Background(), []string{"doctor"}, strings.NewReader(""), &stdout, &stderr)
+	if code == 0 {
+		t.Fatalf("doctor outside repo must fail, stdout=%q", stdout.String())
+	}
+}
+
+func TestRunDoctorInvalidStrictConfig(t *testing.T) {
+	repo := makeRepo(t)
+	runGit(t, repo, "config", "coworktree.strict", "maybe")
+	chdir(t, repo)
+	var stdout, stderr bytes.Buffer
+	code := Run(context.Background(), []string{"doctor"}, strings.NewReader(""), &stdout, &stderr)
+	if code == 0 {
+		t.Fatalf("doctor with invalid strict must fail, stdout=%q stderr=%q", stdout.String(), stderr.String())
+	}
+	if !strings.Contains(stderr.String()+stdout.String(), "coworktree.strict") {
+		t.Fatalf("doctor must surface strict config error, stdout=%q stderr=%q", stdout.String(), stderr.String())
+	}
+}
+
+func TestRunDoctorWarnsImmutableTrackedFile(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("immutable flags are darwin only")
+	}
+	repo := makeRepo(t)
+	target := filepath.Join(repo, "f.txt")
+	if out, err := exec.Command("chflags", "uchg", target).CombinedOutput(); err != nil {
+		t.Skipf("chflags uchg unsupported: %v %s", err, out)
+	}
+	t.Cleanup(func() { _ = exec.Command("chflags", "nouchg", target).Run() })
+	chdir(t, repo)
+	var stdout, stderr bytes.Buffer
+	code := Run(context.Background(), []string{"doctor"}, strings.NewReader(""), &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("doctor must preview warning without refusing, code=%d stderr=%q stdout=%q", code, stderr.String(), stdout.String())
+	}
+	if !strings.Contains(stdout.String(), "immutable") || !strings.Contains(stdout.String(), "f.txt") {
+		t.Fatalf("doctor output missing immutable warning: stdout=%q stderr=%q", stdout.String(), stderr.String())
+	}
+}
+
+func TestRunAddWithPayloadReport(t *testing.T) {
+	repo := makeRepo(t)
+	if err := os.WriteFile(filepath.Join(repo, ".gitignore"), []byte("payload/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".worktreeinclude"), []byte("payload/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repo, "add", ".gitignore", ".worktreeinclude")
+	runGit(t, repo, "commit", "-q", "-m", "payload config")
+	if err := os.MkdirAll(filepath.Join(repo, "payload"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "payload", "env.txt"), []byte("envdata\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(t.TempDir(), "wt")
+	chdir(t, repo)
+	var stdout, stderr bytes.Buffer
+	code := Run(context.Background(), []string{"add", "-b", "clipayload", dst}, strings.NewReader(""), &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("code = %d stderr=%q stdout=%q", code, stderr.String(), stdout.String())
+	}
+	line := stdout.String()
+	if !strings.Contains(line, "payload_files=1") || !strings.Contains(line, "payload_apparent=8B") {
+		t.Fatalf("report = %q", line)
+	}
+	data, err := os.ReadFile(filepath.Join(dst, "payload", "env.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "envdata\n" {
+		t.Fatalf("payload = %q", data)
+	}
+}
+
+func TestRunAddDashPath(t *testing.T) {
+	repo := makeRepo(t)
+	chdir(t, repo)
+	var stdout, stderr bytes.Buffer
+	code := Run(context.Background(), []string{"add", "--detach", "--", "-dashwt"}, strings.NewReader(""), &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("code = %d stderr=%q stdout=%q", code, stderr.String(), stdout.String())
+	}
+	dst := filepath.Join(repo, "-dashwt")
+	status := runGit(t, dst, "status", "--porcelain")
+	if strings.TrimSpace(status) != "" {
+		t.Fatalf("status not clean: %q", status)
+	}
+	data, err := os.ReadFile(filepath.Join(dst, "f.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "hello\n" {
+		t.Fatalf("f.txt = %q", data)
 	}
 }

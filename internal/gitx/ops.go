@@ -1,7 +1,11 @@
 package gitx
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"fmt"
+	"os/exec"
 	"strings"
 )
 
@@ -10,7 +14,30 @@ func (r Repo) ReadTree(ctx context.Context) error {
 }
 
 func (r Repo) UpdateIndexRefresh(ctx context.Context) error {
-	return r.Run(ctx, "update-index", "--really-refresh")
+	c := r.cmd(ctx, "update-index", "--really-refresh")
+	var stderr bytes.Buffer
+	c.Stderr = &stderr
+	err := c.Run()
+	if err == nil {
+		return nil
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 && strings.TrimSpace(stderr.String()) == "" {
+		return nil
+	}
+	return fmt.Errorf("git update-index --really-refresh: %w: %s", err, strings.TrimSpace(stderr.String()))
+}
+
+func (r Repo) ConfigBool(ctx context.Context, key string) (bool, error) {
+	out, err := r.Output(ctx, "config", "--get", "--bool", key)
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 && strings.TrimSpace(string(out)) == "" {
+			return false, nil
+		}
+		return false, err
+	}
+	return strings.TrimSpace(string(out)) == "true", nil
 }
 
 func (r Repo) ResetHard(ctx context.Context) error {
@@ -47,7 +74,7 @@ func (r Repo) WorktreeAddNoCheckoutLocked(
 	if commit == "" {
 		commit = "HEAD"
 	}
-	args = append(args, path, commit)
+	args = append(args, "--", path, commit)
 	return r.Run(ctx, args...)
 }
 

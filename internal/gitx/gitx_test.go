@@ -141,3 +141,95 @@ func runGit(t *testing.T, dir string, args ...string) {
 		t.Fatalf("git %v: %v\n%s", args, err, out)
 	}
 }
+
+func TestUpdateIndexRefreshIgnoresExitOneWithoutStderr(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	ctx := context.Background()
+	dir := t.TempDir()
+	runGit(t, dir, "init", "-q")
+	runGit(t, dir, "config", "user.email", "test@example.invalid")
+	runGit(t, dir, "config", "user.name", "Test")
+	if err := os.WriteFile(filepath.Join(dir, "tracked.txt"), []byte("tracked\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("tracked.txt", filepath.Join(dir, "link.txt")); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+	runGit(t, dir, "add", "-A")
+	runGit(t, dir, "commit", "-q", "-m", "init")
+	dst := filepath.Join(t.TempDir(), "wt")
+	runGit(t, dir, "worktree", "add", "--no-checkout", "--detach", dst, "HEAD")
+	dstRepo := New(dst)
+	if err := dstRepo.ReadTree(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := dstRepo.UpdateIndexRefresh(ctx); err != nil {
+		t.Fatalf("refresh with unquoted symlink must succeed: %v", err)
+	}
+}
+
+func TestConfigBool(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	ctx := context.Background()
+	dir := t.TempDir()
+	runGit(t, dir, "init", "-q")
+	repo := New(dir)
+	got, err := repo.ConfigBool(ctx, "coworktree.strict")
+	if err != nil || got {
+		t.Fatalf("absent strict = %v err %v", got, err)
+	}
+	runGit(t, dir, "config", "coworktree.strict", "true")
+	got, err = repo.ConfigBool(ctx, "coworktree.strict")
+	if err != nil || !got {
+		t.Fatalf("true strict = %v err %v", got, err)
+	}
+	runGit(t, dir, "config", "coworktree.strict", "1")
+	got, err = repo.ConfigBool(ctx, "coworktree.strict")
+	if err != nil || !got {
+		t.Fatalf("one strict = %v err %v", got, err)
+	}
+	runGit(t, dir, "config", "coworktree.strict", "false")
+	got, err = repo.ConfigBool(ctx, "coworktree.strict")
+	if err != nil || got {
+		t.Fatalf("false strict = %v err %v", got, err)
+	}
+	runGit(t, dir, "config", "coworktree.strict", "maybe")
+	got, err = repo.ConfigBool(ctx, "coworktree.strict")
+	if err == nil {
+		t.Fatalf("invalid strict = %v want error", got)
+	}
+}
+
+func TestWorktreeAddDashPath(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	ctx := context.Background()
+	dir := t.TempDir()
+	runGit(t, dir, "init", "-q")
+	runGit(t, dir, "config", "user.email", "test@example.invalid")
+	runGit(t, dir, "config", "user.name", "Test")
+	if err := os.WriteFile(filepath.Join(dir, "tracked.txt"), []byte("tracked\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, dir, "add", "-A")
+	runGit(t, dir, "commit", "-q", "-m", "init")
+	repo := New(dir)
+	if err := repo.WorktreeAddNoCheckoutLocked(ctx, "-dashwt", "HEAD", "", false, true, false); err != nil {
+		t.Fatalf("dash path add must succeed: %v", err)
+	}
+	dst := filepath.Join(dir, "-dashwt")
+	if _, err := os.Stat(filepath.Join(dst, ".git")); err != nil {
+		t.Fatalf("dash worktree missing: %v", err)
+	}
+	if err := repo.WorktreeUnlock(ctx, dst); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.WorktreeRemove(ctx, dst); err != nil {
+		t.Fatal(err)
+	}
+}

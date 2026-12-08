@@ -1,7 +1,9 @@
 package seed
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -327,5 +329,271 @@ func TestAddFailureReturnsError(t *testing.T) {
 	out := runGit(t, repo, "branch", "--list", "existing-plain")
 	if strings.TrimSpace(out) != "" {
 		t.Fatalf("branch left behind: %q", out)
+	}
+}
+
+func makePayloadRepo(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	runGit(t, dir, "init", "-q")
+	runGit(t, dir, "config", "user.email", "test@example.invalid")
+	runGit(t, dir, "config", "user.name", "Test")
+	writeFile(t, filepath.Join(dir, ".gitignore"), "*.log\npayload/\n")
+	writeFile(t, filepath.Join(dir, ".worktreeinclude"), "payload/\nfoo/new.log\n")
+	writeFile(t, filepath.Join(dir, "tracked.txt"), "tracked\n")
+	writeFile(t, filepath.Join(dir, "foo", "keep.txt"), "keep\n")
+	runGit(t, dir, "add", "-A")
+	runGit(t, dir, "commit", "-q", "-m", "init")
+	writeFile(t, filepath.Join(dir, "payload", "env.txt"), "env\n")
+	writeFile(t, filepath.Join(dir, "foo", "new.log"), "newlog\n")
+	return dir
+}
+
+func TestAddPlacesPayload(t *testing.T) {
+	repo := makePayloadRepo(t)
+	dst := filepath.Join(t.TempDir(), "wt")
+	var log bytes.Buffer
+	res, err := Add(context.Background(), repo, Request{Path: dst, Branch: "payloadbr", Log: &log})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.PayloadFiles != 2 {
+		t.Fatalf("payload files = %d want 2 log=%q", res.PayloadFiles, log.String())
+	}
+	if res.PayloadApparent != int64(len("env\n")+len("newlog\n")) {
+		t.Fatalf("payload apparent = %d", res.PayloadApparent)
+	}
+	for path, want := range map[string]string{
+		filepath.Join(dst, "payload", "env.txt"): "env\n",
+		filepath.Join(dst, "foo", "new.log"):     "newlog\n",
+		filepath.Join(dst, "foo", "keep.txt"):    "keep\n",
+	} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(data) != want {
+			t.Fatalf("%s = %q want %q", path, data, want)
+		}
+	}
+	status := runGit(t, dst, "status", "--porcelain")
+	if strings.TrimSpace(status) != "" {
+		t.Fatalf("status not clean: %q", status)
+	}
+}
+
+func TestAddTrackedSymlinkKeepsLogClean(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("tracked symlink requires unix")
+	}
+	repo := makeRepo(t)
+	dst := filepath.Join(t.TempDir(), "wt")
+	var log bytes.Buffer
+	if _, err := Add(context.Background(), repo, Request{Path: dst, Branch: "symlinkbr", Log: &log}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(log.String(), "refresh") {
+		t.Fatalf("log must stay clean for tracked symlink: %q", log.String())
+	}
+	status := runGit(t, dst, "status", "--porcelain")
+	if strings.TrimSpace(status) != "" {
+		t.Fatalf("status not clean: %q", status)
+	}
+}
+
+func failProbe(t *testing.T) {
+	t.Helper()
+	original := probeDestination
+	probeDestination = func(eng engine.Engine, dst string) error {
+		return errors.New("injected probe failure")
+	}
+	t.Cleanup(func() { probeDestination = original })
+}
+
+func TestAddStrictProbeFailureRefuses(t *testing.T) {
+	repo := makePayloadRepo(t)
+	dst := filepath.Join(t.TempDir(), "wt")
+	failProbe(t)
+	var log bytes.Buffer
+	if _, err := Add(context.Background(), repo, Request{Path: dst, Branch: "strictbr", Strict: true, Log: &log}); err == nil {
+		t.Fatal("strict probe failure must refuse")
+	}
+	if _, err := os.Stat(dst); err == nil {
+		t.Fatal("strict refusal left destination behind")
+	}
+	out := runGit(t, repo, "branch", "--list", "strictbr")
+	if strings.TrimSpace(out) != "" {
+		t.Fatalf("branch left behind: %q", out)
+	}
+}
+
+func TestAddStrictConfigProbeFailureRefuses(t *testing.T) {
+	repo := makePayloadRepo(t)
+	runGit(t, repo, "config", "coworktree.strict", "true")
+	dst := filepath.Join(t.TempDir(), "wt")
+	failProbe(t)
+	if _, err := Add(context.Background(), repo, Request{Path: dst, Branch: "strictcfg"}); err == nil {
+		t.Fatal("config strict probe failure must refuse")
+	}
+	if _, err := os.Stat(dst); err == nil {
+		t.Fatal("strict refusal left destination behind")
+	}
+}
+
+func TestAddStrictImmutableDarwinRefuses(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("immutable flags are darwin only")
+	}
+	repo := makePayloadRepo(t)
+	target := filepath.Join(repo, "foo", "keep.txt")
+	if out, err := exec.Command("chflags", "uchg", target).CombinedOutput(); err != nil {
+		t.Skipf("chflags uchg unsupported: %v %s", err, out)
+	}
+	t.Cleanup(func() { _ = exec.Command("chflags", "nouchg", target).Run() })
+	dst := filepath.Join(t.TempDir(), "wt")
+	if _, err := Add(context.Background(), repo, Request{Path: dst, Branch: "immbr", Strict: true}); err == nil {
+		t.Fatal("strict immutable source must refuse")
+	}
+	if _, err := os.Stat(dst); err == nil {
+		t.Fatal("strict refusal left destination behind")
+	}
+	var log bytes.Buffer
+	dstWarn := filepath.Join(t.TempDir(), "wt-warn")
+	if _, err := Add(context.Background(), repo, Request{Path: dstWarn, Branch: "immwarn", Log: &log}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(log.String(), "immutable") {
+		t.Fatalf("log missing immutable warning: %q", log.String())
+	}
+	data, err := os.ReadFile(filepath.Join(dstWarn, "foo", "keep.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "keep\n" {
+		t.Fatalf("keep = %q", data)
+	}
+}
+
+func TestAddReadonlyDirNonStrictStillCreates(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("owner write bit requires unix")
+	}
+	repo := makePayloadRepo(t)
+	rodir := filepath.Join(repo, "rodir")
+	writeFile(t, filepath.Join(rodir, "ro.txt"), "rodata\n")
+	runGit(t, repo, "add", "rodir/ro.txt")
+	runGit(t, repo, "commit", "-q", "-m", "add rodir")
+	if err := os.Chmod(rodir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(rodir, 0o755) })
+	dst := filepath.Join(t.TempDir(), "wt")
+	var log bytes.Buffer
+	if _, err := Add(context.Background(), repo, Request{Path: dst, Branch: "robr", Log: &log}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(log.String(), "not owner-writable") {
+		t.Fatalf("log missing readonly warning: %q", log.String())
+	}
+	data, err := os.ReadFile(filepath.Join(dst, "rodir", "ro.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "rodata\n" {
+		t.Fatalf("ro = %q", data)
+	}
+}
+
+func TestAddDoesNotWriteThroughDestinationSymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("tracked symlink requires unix")
+	}
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	outside := filepath.Join(t.TempDir(), "outside")
+	if err := os.MkdirAll(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	repo := t.TempDir()
+	runGit(t, repo, "init", "-q")
+	runGit(t, repo, "config", "user.email", "test@example.invalid")
+	runGit(t, repo, "config", "user.name", "Test")
+	writeFile(t, filepath.Join(repo, ".gitignore"), "*.log\n")
+	writeFile(t, filepath.Join(repo, ".worktreeinclude"), "data/\n")
+	writeFile(t, filepath.Join(repo, "tracked.txt"), "tracked\n")
+	if err := os.Symlink(outside, filepath.Join(repo, "data")); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repo, "add", "-A")
+	runGit(t, repo, "commit", "-q", "-m", "init")
+	if err := os.Remove(filepath.Join(repo, "data")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(repo, "data", "note.log"), "escaped\n")
+	dst := filepath.Join(t.TempDir(), "wt")
+	var log bytes.Buffer
+	res, err := Add(context.Background(), repo, Request{Path: dst, Branch: "escbr", Log: &log})
+	if err != nil {
+		t.Fatalf("non-strict add: %v log=%q", err, log.String())
+	}
+	if res.PayloadFiles != 0 {
+		t.Fatalf("payload files = %d want 0 log=%q", res.PayloadFiles, log.String())
+	}
+	if _, err := os.Lstat(filepath.Join(outside, "note.log")); err == nil {
+		t.Fatal("payload escaped through destination symlink")
+	}
+	info, err := os.Lstat(filepath.Join(dst, "data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		t.Fatal("destination data must remain a symlink")
+	}
+	dstStrict := filepath.Join(t.TempDir(), "wt-strict")
+	if _, err := Add(context.Background(), repo, Request{Path: dstStrict, Branch: "escstrict", Strict: true}); err == nil {
+		t.Fatal("strict add through destination symlink must fail")
+	}
+	if _, err := os.Lstat(filepath.Join(outside, "note.log")); err == nil {
+		t.Fatal("strict payload escaped through destination symlink")
+	}
+}
+
+func TestAddStrictIgnoresImmutableIgnoredFile(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("immutable flags are darwin only")
+	}
+	repo := makePayloadRepo(t)
+	target := filepath.Join(repo, "cache.bin.log")
+	writeFile(t, target, "ignored\n")
+	if out, err := exec.Command("chflags", "uchg", target).CombinedOutput(); err != nil {
+		t.Skipf("chflags uchg unsupported: %v %s", err, out)
+	}
+	t.Cleanup(func() { _ = exec.Command("chflags", "nouchg", target).Run() })
+	dst := filepath.Join(t.TempDir(), "wt")
+	var log bytes.Buffer
+	if _, err := Add(context.Background(), repo, Request{Path: dst, Branch: "ignbr", Strict: true, Log: &log}); err != nil {
+		t.Fatalf("strict add must ignore unqualified immutable file: %v log=%q", err, log.String())
+	}
+	data, err := os.ReadFile(filepath.Join(dst, "tracked.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "tracked\n" {
+		t.Fatalf("tracked = %q", data)
+	}
+}
+
+func TestAddInvalidStrictConfigRefuses(t *testing.T) {
+	repo := makePayloadRepo(t)
+	runGit(t, repo, "config", "coworktree.strict", "maybe")
+	dst := filepath.Join(t.TempDir(), "wt")
+	if _, err := Add(context.Background(), repo, Request{Path: dst, Branch: "badcfg"}); err == nil {
+		t.Fatal("invalid coworktree.strict must refuse")
+	} else if !strings.Contains(err.Error(), "coworktree.strict") {
+		t.Fatalf("error must name coworktree.strict: %v", err)
+	}
+	if _, err := os.Stat(dst); err == nil {
+		t.Fatal("invalid config refusal left destination behind")
 	}
 }
