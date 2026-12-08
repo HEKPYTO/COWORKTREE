@@ -25,7 +25,7 @@ func rssUnit() string {
 }
 
 func rssMethodText() string {
-	return "one measured add per side; child ru_maxrss via ProcessState.SysUsage().(*syscall.Rusage) after cmd.Run; raw unit " + rssUnit() + " on " + runtime.GOOS + " (darwin bytes, linux KiB), converted to bytes, raw recorded"
+	return "child max RSS captured on every timed add sample per side (no separate one-off add); child ru_maxrss via ProcessState.SysUsage().(*syscall.Rusage) after cmd.Run; raw unit " + rssUnit() + " on " + runtime.GOOS + " (darwin bytes, linux KiB), converted to bytes, raw recorded per sample; reported as per-side median and paired ratio"
 }
 
 func runMeasured(dir, name string, args ...string) measuredRun {
