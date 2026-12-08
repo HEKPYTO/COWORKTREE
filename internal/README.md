@@ -4,8 +4,13 @@ Part of [git-coworktree](../README.md), the root README.
 
 Seeding engine (index stat patch, payload placement and directory
 clone), lifecycle commands, Claude hook adapter, Windows hardening,
-failure/concurrency hardening, and shell completions for
-`git-coworktree`. All packages are internal to this module. See the
+failure cleanup and concurrency control, and shell completions for
+`git-coworktree`. A per-destination lock and a seeding marker guard
+each add, so concurrent adds to one destination have a single winner
+while distinct destinations proceed in parallel (covered by a
+distinct-path soak test). A hard kill mid-add can leave the seeding
+marker plus a locked admin record; the next add to that destination
+reclaims them. All packages are internal to this module. See the
 root README for user-facing behavior.
 
 | Package | Responsibility |
