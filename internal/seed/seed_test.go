@@ -818,3 +818,134 @@ func TestAddFastIndexSkipsConversionConfig(t *testing.T) {
 		}
 	}
 }
+
+func makeCleanRepo(t *testing.T) string {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	dir := t.TempDir()
+	runGit(t, dir, "init", "-q")
+	runGit(t, dir, "config", "user.email", "test@example.invalid")
+	runGit(t, dir, "config", "user.name", "Test")
+	writeFile(t, filepath.Join(dir, "tracked.txt"), "tracked\n")
+	writeFile(t, filepath.Join(dir, "sub", "inner.txt"), "inner\n")
+	writeFile(t, filepath.Join(dir, "exec.sh"), "#!/bin/sh\necho hi\n")
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(filepath.Join(dir, "exec.sh"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runGit(t, dir, "add", "-A")
+	runGit(t, dir, "commit", "-q", "-m", "init")
+	return dir
+}
+
+func countResets(t *testing.T) *int {
+	t.Helper()
+	resets := new(int)
+	orig := resetHardFn
+	resetHardFn = func(ctx context.Context, repo gitx.Repo) error {
+		n := *resets + 1
+		*resets = n
+		return orig(ctx, repo)
+	}
+	t.Cleanup(func() { resetHardFn = orig })
+	return resets
+}
+
+func TestAddResetRunsWhenAllCovered(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fast index unsupported on windows")
+	}
+	repo := makeCleanRepo(t)
+	resets := countResets(t)
+	dst := filepath.Join(t.TempDir(), "wt")
+	res, err := Add(context.Background(), repo, Request{Path: dst, Branch: "allcoveredbr"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.fastIndexed {
+		t.Fatal("fast index path did not execute")
+	}
+	if *resets != 1 {
+		t.Fatalf("reset ran %d times, want 1 even when every entry is covered", *resets)
+	}
+	status := runGit(t, dst, "status", "--porcelain")
+	if strings.TrimSpace(status) != "" {
+		t.Fatalf("status not clean: %q", status)
+	}
+	info, err := os.Stat(filepath.Join(dst, "tracked.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm()&0o111 != 0 {
+		t.Fatalf("tracked.txt mode = %v, want no exec bits", info.Mode().Perm())
+	}
+	info, err = os.Stat(filepath.Join(dst, "exec.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm()&0o111 == 0 {
+		t.Fatalf("exec.sh mode = %v, want exec bits", info.Mode().Perm())
+	}
+}
+
+func TestAddResetRunsOnModeMismatch(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fast index unsupported on windows")
+	}
+	repo := makeCleanRepo(t)
+	oid1 := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
+	if err := os.Chmod(filepath.Join(repo, "tracked.txt"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repo, "add", "tracked.txt")
+	runGit(t, repo, "commit", "-q", "-m", "mode only")
+	resets := countResets(t)
+	dst := filepath.Join(t.TempDir(), "wt")
+	res, err := Add(context.Background(), repo, Request{Path: dst, Branch: "modebr", Commit: oid1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.fastIndexed {
+		t.Fatal("fast index path did not execute")
+	}
+	if *resets != 1 {
+		t.Fatalf("reset ran %d times, want 1 on mode mismatch", *resets)
+	}
+	info, err := os.Stat(filepath.Join(dst, "tracked.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm()&0o111 != 0 {
+		t.Fatalf("tracked.txt mode = %v, want reset to clear exec bits", info.Mode().Perm())
+	}
+	head := strings.TrimSpace(runGit(t, dst, "rev-parse", "HEAD"))
+	if head != oid1 {
+		t.Fatalf("dest HEAD = %q, want %q", head, oid1)
+	}
+}
+
+func TestAddExplicitCommit(t *testing.T) {
+	repo := makeCleanRepo(t)
+	writeFile(t, filepath.Join(repo, "tracked.txt"), "v2\n")
+	runGit(t, repo, "add", "-A")
+	runGit(t, repo, "commit", "-q", "-m", "v2")
+	oid1 := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD~1"))
+	dst := filepath.Join(t.TempDir(), "wt")
+	if _, err := Add(context.Background(), repo, Request{Path: dst, Commit: oid1}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(dst, "tracked.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "tracked\n" {
+		t.Fatalf("tracked at explicit commit = %q, want first-commit content", string(data))
+	}
+	head := strings.TrimSpace(runGit(t, dst, "rev-parse", "HEAD"))
+	if head != oid1 {
+		t.Fatalf("dest HEAD = %q, want explicit commit %q", head, oid1)
+	}
+}

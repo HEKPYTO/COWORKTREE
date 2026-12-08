@@ -56,6 +56,9 @@ func (r Repo) ResetHard(ctx context.Context) error {
 }
 
 func (r Repo) HeadOID(ctx context.Context) (string, error) {
+	if oid, ok := r.headOIDFromFS(); ok {
+		return oid, nil
+	}
 	out, err := r.Output(ctx, "rev-parse", "HEAD")
 	if err != nil {
 		return "", err
