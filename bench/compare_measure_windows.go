@@ -28,8 +28,8 @@ var (
 	compareOpenProcess   = compareKernel32.NewProc("OpenProcess")
 	comparePsapi         = syscall.NewLazyDLL("psapi.dll")
 	compareGetProcessMem = comparePsapi.NewProc("GetProcessMemoryInfo")
-	processQueryInfo  = uintptr(0x1000)
-	processVMRead     = uintptr(0x0010)
+	processQueryInfo     = uintptr(0x1000)
+	processVMRead        = uintptr(0x0010)
 )
 
 type processMemoryCounters struct {

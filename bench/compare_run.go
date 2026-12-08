@@ -34,7 +34,7 @@ func ratioOfIntPtrs(ours, oracle *int64) *float64 {
 	return ratioPtr(float64(*ours), float64(*oracle))
 }
 
-func finishcompare(rep *compareReport, jsonPath string) int {
+func finishCompare(rep *CompareReport, jsonPath string) int {
 	if rep.LoadAfter == "" {
 		rep.LoadAfter = loadAverage()
 	}
@@ -70,10 +70,10 @@ func finishcompare(rep *compareReport, jsonPath string) int {
 	return 0
 }
 
-func compareSideFrom(name, binPath string, s SideResult) compareSide {
-	out := compareSide{Name: name, Binary: s.Binary, BinarySHA256: sha256Hex(binPath), Errors: s.Errors}
+func compareSideFrom(name, binPath string, s SideResult) CompareSide {
+	out := CompareSide{Name: name, Binary: s.Binary, BinarySHA256: sha256Hex(binPath), Errors: s.Errors}
 	for _, sm := range s.Samples {
-		out.AddSamples = append(out.AddSamples, compareSample{Seconds: secondsFloat(sm.Seconds), DFBytes: sm.DFBytes, Tracked: sm.Tracked, Payload: sm.Payload, StatusClean: sm.StatusClean, WorkOK: sm.WorkOK})
+		out.AddSamples = append(out.AddSamples, CompareSample{Seconds: secondsFloat(sm.Seconds), DFBytes: sm.DFBytes, Tracked: sm.Tracked, Payload: sm.Payload, StatusClean: sm.StatusClean, WorkOK: sm.WorkOK})
 	}
 	if d, ok := medianDuration(s.Samples); ok {
 		f := secondsFloat(d)
@@ -92,9 +92,9 @@ func compareSideFrom(name, binPath string, s SideResult) compareSide {
 	return out
 }
 
-func runcompare(cfg FixtureConfig, runs, warmup int, oursPath, oraclePath, jsonPath string) int {
+func runCompare(cfg FixtureConfig, runs, warmup int, oursPath, oraclePath, jsonPath string) int {
 	hostname, _ := os.Hostname()
-	rep := compareReport{
+	rep := CompareReport{
 		Schema:        "coworktree-compare/v1",
 		GeneratedAt:   time.Now().UTC().Format(time.RFC3339),
 		Hostname:      hostname,
@@ -115,24 +115,24 @@ func runcompare(cfg FixtureConfig, runs, warmup int, oursPath, oraclePath, jsonP
 	}
 	if !resolveBinary(oursPath) || !resolveBinary(oraclePath) {
 		rep.Error = "ours and oracle binaries required for -compare"
-		return finishcompare(&rep, jsonPath)
+		return finishCompare(&rep, jsonPath)
 	}
 	tmpRoot, err := os.MkdirTemp("", "coworktree-compare-*")
 	if err != nil {
 		rep.Error = err.Error()
-		return finishcompare(&rep, jsonPath)
+		return finishCompare(&rep, jsonPath)
 	}
 	defer os.RemoveAll(tmpRoot)
 	rep.FreeStartBytes, _ = freeBytes(tmpRoot)
 	src := filepath.Join(tmpRoot, "repo")
 	if err := GenerateFixture(src, cfg); err != nil {
 		rep.Error = err.Error()
-		return finishcompare(&rep, jsonPath)
+		return finishCompare(&rep, jsonPath)
 	}
-	return runcompareCollected(&rep, src, cfg, runs, warmup, oursPath, oraclePath, tmpRoot, jsonPath)
+	return runCompareCollected(&rep, src, cfg, runs, warmup, oursPath, oraclePath, tmpRoot, jsonPath)
 }
 
-func runcompareCollected(rep *compareReport, src string, cfg FixtureConfig, runs, warmup int, oursPath, oraclePath, tmpRoot, jsonPath string) int {
+func runCompareCollected(rep *CompareReport, src string, cfg FixtureConfig, runs, warmup int, oursPath, oraclePath, tmpRoot, jsonPath string) int {
 	rep.LoadBefore = loadAverage()
 	bins := map[string]string{"ours": oursPath, "oracle": oraclePath}
 	sidesIn := []SideResult{
@@ -171,10 +171,10 @@ func runcompareCollected(rep *compareReport, src string, cfg FixtureConfig, runs
 		rep.Ratios.ColdStart = ratioOfPtrs(o.ColdStartSeconds, x.ColdStartSeconds)
 		rep.Ratios.WarmStart = ratioOfPtrs(o.WarmStartSeconds, x.WarmStartSeconds)
 	}
-	return finishcompare(rep, jsonPath)
+	return finishCompare(rep, jsonPath)
 }
 
-func collectListTimes(rep *compareReport, cfg FixtureConfig, bins map[string]string, tmpRoot string) {
+func collectListTimes(rep *CompareReport, cfg FixtureConfig, bins map[string]string, tmpRoot string) {
 	type listTarget struct {
 		idx     int
 		repoDir string

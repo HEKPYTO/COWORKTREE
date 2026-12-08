@@ -34,7 +34,7 @@ func TestRatioOf(t *testing.T) {
 }
 
 func TestComputeMaxRatioAndPass(t *testing.T) {
-	r := compareRatios{AddWall: new(0.5), PeakRSS: new(1.0), ColdStart: new(0.9), WarmStart: new(0.8), Disk: new(1.0)}
+	r := CompareRatios{AddWall: new(0.5), PeakRSS: new(1.0), ColdStart: new(0.9), WarmStart: new(0.8), Disk: new(1.0)}
 	m, ok := computeMaxRatio(r)
 	if !ok || math.Abs(m-1.0) > 1e-9 {
 		t.Fatalf("max=%v ok=%v want 1 true", m, ok)
@@ -84,12 +84,12 @@ func TestMedianDurationSamples(t *testing.T) {
 	}
 }
 
-func TestcompareJSONShape(t *testing.T) {
-	rep := compareReport{
+func TestCompareJSONShape(t *testing.T) {
+	rep := CompareReport{
 		Schema: "coworktree-compare/v1", LowerIsBetter: true, Target: 1.0,
 		Method: compareMethods(10, 2),
-		Ratios: compareRatios{AddWall: new(0.5), Disk: nil},
-		Sides: []compareSide{{
+		Ratios: CompareRatios{AddWall: new(0.5), Disk: nil},
+		Sides: []CompareSide{{
 			Name: "ours", AddMedianSeconds: new(1.25),
 			PeakRSSBytes: new(int64(4096)), PeakRSSUnit: "bytes", ListSeconds: []float64{0.1, 0.2},
 		}},
@@ -139,7 +139,7 @@ func TestcompareJSONShape(t *testing.T) {
 }
 
 func TestRunMeasuredHelper(t *testing.T) {
-	m := runMeasured(".", os.Args[0], "-test.run=^TestNonexistentcompareXYZ$")
+	m := runMeasured(".", os.Args[0], "-test.run=^TestNonexistentCompareXYZ$")
 	if m.Err != nil {
 		t.Fatalf("runMeasured test binary: %v", m.Err)
 	}
@@ -159,7 +159,7 @@ func TestRunMeasuredMissingCommand(t *testing.T) {
 }
 
 func TestTimedExecAndEnvHelpers(t *testing.T) {
-	d, err := timedExec(".", nil, os.Args[0], "-test.run=^TestNonexistentcompareXYZ$")
+	d, err := timedExec(".", nil, os.Args[0], "-test.run=^TestNonexistentCompareXYZ$")
 	if err != nil {
 		t.Fatalf("timedExec: %v", err)
 	}
@@ -178,7 +178,7 @@ func TestTimedExecAndEnvHelpers(t *testing.T) {
 	}
 }
 
-func TestcompareVerifyCommand(t *testing.T) {
+func TestCompareVerifyCommand(t *testing.T) {
 	got := compareVerifyCommand(10, 2, "/tmp/git-coworktree-compare", "/tmp/coworktree-oracle/git-coworktree", "/tmp/compare.json", DefaultFixtureConfig())
 	want := "go run ./bench -compare -runs=10 -warmup=2 -ours=/tmp/git-coworktree-compare -oracle=/tmp/coworktree-oracle/git-coworktree -json=/tmp/compare.json"
 	if got != want {
@@ -255,18 +255,18 @@ func TestMedianFloats(t *testing.T) {
 	}
 }
 
-func TestFinishcompareTempJSON(t *testing.T) {
-	mkRep := func(disk float64) *compareReport {
-		side := func(name string) compareSide {
-			return compareSide{Name: name, WorkOK: true, PeakRSSWorkOK: true, ListOK: true}
+func TestFinishCompareTempJSON(t *testing.T) {
+	mkRep := func(disk float64) *CompareReport {
+		side := func(name string) CompareSide {
+			return CompareSide{Name: name, WorkOK: true, PeakRSSWorkOK: true, ListOK: true}
 		}
-		return &compareReport{
-			Sides:  []compareSide{side("ours"), side("oracle")},
-			Ratios: compareRatios{AddWall: new(0.5), PeakRSS: new(0.5), ColdStart: new(0.5), WarmStart: new(0.5), Disk: new(disk)},
+		return &CompareReport{
+			Sides:  []CompareSide{side("ours"), side("oracle")},
+			Ratios: CompareRatios{AddWall: new(0.5), PeakRSS: new(0.5), ColdStart: new(0.5), WarmStart: new(0.5), Disk: new(disk)},
 		}
 	}
 	p1 := t.TempDir() + "/pass.json"
-	if code := finishcompare(mkRep(0.5), p1); code != 0 {
+	if code := finishCompare(mkRep(0.5), p1); code != 0 {
 		t.Fatalf("pass case code=%d want 0", code)
 	}
 	data, err := os.ReadFile(p1)
@@ -285,7 +285,7 @@ func TestFinishcompareTempJSON(t *testing.T) {
 		t.Fatalf("max_ratio=%v want 0.5", ratios["max_ratio"])
 	}
 	p2 := t.TempDir() + "/fail.json"
-	if code := finishcompare(mkRep(1.5), p2); code != 1 {
+	if code := finishCompare(mkRep(1.5), p2); code != 1 {
 		t.Fatalf("fail case code=%d want 1", code)
 	}
 }
