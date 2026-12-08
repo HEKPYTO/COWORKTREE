@@ -85,6 +85,12 @@ var cloneDirQualifiedFn = func(eng engine.Engine, srcRoot, dstRoot string, rels 
 }
 
 var afterClone = func(dst string) {}
+var qualifyFn = func(ctx context.Context, repo gitx.Repo, srcRoot string) ([]string, error) {
+	return policy.Qualified(ctx, repo, srcRoot)
+}
+var worktreeAddFn = func(ctx context.Context, repo gitx.Repo, path, commit, branch string, branchForce, detach, force bool) error {
+	return repo.WorktreeAddNoCheckoutLocked(ctx, path, commit, branch, branchForce, detach, force)
+}
 
 func isBlocked(rel string, files map[string]bool, dirs map[string]bool) bool {
 	if files[rel] {
@@ -194,10 +200,11 @@ func isRegisteredWorktree(ctx context.Context, repo gitx.Repo, dstAbs string) bo
 	if resolved, err := filepath.EvalSymlinks(dstAbs); err == nil {
 		candidates[filepath.Clean(resolved)] = true
 	}
-	for _, line := range strings.Split(string(out), "\n") {
-		line = strings.TrimSuffix(line, "\x00")
-		if strings.HasPrefix(line, "worktree ") && candidates[strings.TrimPrefix(line, "worktree ")] {
-			return true
+	for _, record := range strings.Split(string(out), "\x00") {
+		for _, line := range strings.Split(record, "\n") {
+			if strings.HasPrefix(line, "worktree ") && candidates[strings.TrimPrefix(line, "worktree ")] {
+				return true
+			}
 		}
 	}
 	return false
@@ -245,7 +252,7 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 			strict = true
 		}
 	}
-	rels, qerr := policy.Qualified(ctx, srcRepo, srcRoot)
+	rels, qerr := qualifyFn(ctx, srcRepo, srcRoot)
 	if qerr != nil {
 		fmt.Fprintf(logw, "coworktree: qualify: %v\n", qerr)
 		rels = nil
@@ -279,11 +286,17 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 	if _, err := os.Stat(dstAbs); err == nil {
 		dstExisted = true
 	}
-	addErr := srcRepo.WorktreeAddNoCheckoutLocked(ctx, dstAbs, commit,
+	addErr := worktreeAddFn(ctx, srcRepo, dstAbs, commit,
 		req.Branch, req.BranchForce, req.Detach, req.Force)
 	if addErr != nil {
 		cctx, cancel := freshCtx(ctx)
-		_ = srcRepo.WorktreePrune(cctx)
+		if !dstExisted {
+			if _, serr := os.Lstat(dstAbs); serr == nil && isRegisteredWorktree(cctx, srcRepo, dstAbs) {
+				_ = srcRepo.WorktreeUnlock(cctx, dstAbs)
+				_ = srcRepo.WorktreeRemove(cctx, dstAbs)
+				_ = srcRepo.WorktreePrune(cctx)
+			}
+		}
 		if req.Branch != "" && branchesKnown && !beforeBranches[req.Branch] {
 			_ = srcRepo.BranchDelete(cctx, req.Branch)
 		}
@@ -292,6 +305,7 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 				_ = os.RemoveAll(dstAbs)
 			}
 		}
+		_ = srcRepo.WorktreePrune(cctx)
 		cancel()
 		return Result{Mode: engine.Refused}, addErr
 	}
