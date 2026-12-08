@@ -92,6 +92,10 @@ var worktreeAddFn = func(ctx context.Context, repo gitx.Repo, path, commit, bran
 	return repo.WorktreeAddNoCheckoutLocked(ctx, path, commit, branch, branchForce, detach, force)
 }
 
+var resetHardFn = func(ctx context.Context, repo gitx.Repo) error {
+	return repo.ResetHard(ctx)
+}
+
 func isBlocked(rel string, files map[string]bool, dirs map[string]bool) bool {
 	if files[rel] {
 		return true
@@ -359,10 +363,9 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 	fastUsed := false
 	var mismatched []string
 	if fastIndex {
-		if err := dstRepo.PatchIndexStat(ctx, dstAbs, qualifiedSet); err != nil {
+		mm, err := dstRepo.PatchAndVerifyIndex(ctx, dstAbs, qualifiedSet)
+		if err != nil {
 			fmt.Fprintf(logw, "coworktree: fast index: %v\n", err)
-		} else if mm, verr := dstRepo.VerifyIndexHashes(ctx, dstAbs, qualifiedSet); verr != nil {
-			fmt.Fprintf(logw, "coworktree: fast index verify: %v\n", verr)
 		} else if len(mm) != 0 {
 			mismatched = mm
 			fmt.Fprintf(logw, "coworktree: fast index verify: %d entries differ\n", len(mm))
@@ -379,7 +382,10 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 	for _, rel := range mismatched {
 		_ = os.Remove(filepath.Join(dstAbs, filepath.FromSlash(rel)))
 	}
-	if err := dstRepo.ResetHard(ctx); err != nil {
+	// The hard reset enforces index modes and materializes unqualified
+	// entries; the fast index above only patches stat data and verifies
+	// content hashes for qualified entries.
+	if err := resetHardFn(ctx, dstRepo); err != nil {
 		return fatal(fmt.Errorf("reset: %w", err))
 	}
 	payloadRes, perr := payload.Place(ctx, srcRepo, payload.Options{SourceRoot: srcRoot, DestRoot: dstAbs, Strict: strict, Log: logw})
