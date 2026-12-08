@@ -419,3 +419,26 @@ func TestVerifyIndexHashesCleanAndMissing(t *testing.T) {
 		t.Fatalf("mismatched = %v want none", mismatched)
 	}
 }
+func TestConfigStringDefault(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	ctx := context.Background()
+	dir := t.TempDir()
+	runGit(t, dir, "init", "-q")
+	repo := New(dir)
+	got, err := repo.ConfigString(ctx, "core.autocrlf")
+	if err != nil || got != "" {
+		t.Fatalf("absent autocrlf = %q err %v want empty", got, err)
+	}
+	runGit(t, dir, "config", "core.autocrlf", "input")
+	got, err = repo.ConfigString(ctx, "core.autocrlf")
+	if err != nil || got != "input" {
+		t.Fatalf("autocrlf = %q err %v want input", got, err)
+	}
+	runGit(t, dir, "config", "core.eol", "crlf")
+	got, err = repo.ConfigString(ctx, "core.eol")
+	if err != nil || got != "crlf" {
+		t.Fatalf("eol = %q err %v want crlf", got, err)
+	}
+}

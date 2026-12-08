@@ -61,6 +61,21 @@ func resolveFastIndex(ctx context.Context, repo gitx.Repo, req Request, logw io.
 	}
 	return v
 }
+func conversionRewrites(ctx context.Context, repo gitx.Repo) bool {
+	ac, err := repo.ConfigString(ctx, "core.autocrlf")
+	if err != nil {
+		return true
+	}
+	v := strings.ToLower(strings.TrimSpace(ac))
+	if v != "" && v != "false" && v != "no" && v != "off" && v != "0" {
+		return true
+	}
+	eol, err := repo.ConfigString(ctx, "core.eol")
+	if err != nil {
+		return true
+	}
+	return strings.ToLower(strings.TrimSpace(eol)) == "crlf"
+}
 
 var probeDestination = func(eng engine.Engine, dst string) error {
 	return eng.Probe(dst)
@@ -266,6 +281,11 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 	}
 	if cerr != nil {
 		fastIndex = false
+	}
+	if fastIndex {
+		if conversionRewrites(ctx, srcRepo) {
+			fastIndex = false
+		}
 	}
 	refreshed := false
 	fastUsed := false

@@ -785,3 +785,34 @@ func TestAddCloneErrorDisablesFastIndex(t *testing.T) {
 		t.Fatalf("status not clean: %q", status)
 	}
 }
+func TestAddFastIndexSkipsConversionConfig(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fast index unsupported on windows")
+	}
+	for _, tc := range []struct{ key, val, branch string }{
+		{"core.autocrlf", "true", "autocrlfbr"},
+		{"core.eol", "crlf", "eolbr"},
+	} {
+		repo := makeRepo(t)
+		runGit(t, repo, "config", tc.key, tc.val)
+		dst := filepath.Join(t.TempDir(), "wt")
+		res, err := Add(context.Background(), repo, Request{Path: dst, Branch: tc.branch})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.fastIndexed {
+			t.Fatalf("fast index must stay off with %s=%s", tc.key, tc.val)
+		}
+		status := runGit(t, dst, "status", "--porcelain")
+		if strings.TrimSpace(status) != "" {
+			t.Fatalf("status not clean with %s=%s: %q", tc.key, tc.val, status)
+		}
+		data, err := os.ReadFile(filepath.Join(dst, "tracked.txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(data), "tracked") {
+			t.Fatalf("tracked content wrong with %s=%s: %q", tc.key, tc.val, data)
+		}
+	}
+}
