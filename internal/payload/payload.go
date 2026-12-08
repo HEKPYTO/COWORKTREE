@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"coworktree/internal/engine"
 	"coworktree/internal/gitx"
@@ -45,14 +46,24 @@ func lsFilesZ(ctx context.Context, repo gitx.Repo, args ...string) ([]string, er
 }
 
 func selectedPaths(ctx context.Context, repo gitx.Repo, sourceRoot string) ([]string, error) {
-	ignored, err := lsFilesZ(ctx, repo, "ls-files", "-o", "-i", "--exclude-standard", "-z")
-	if err != nil {
-		return nil, err
-	}
 	includeFile := filepath.Join(sourceRoot, ".worktreeinclude")
-	included, err := lsFilesZ(ctx, repo, "ls-files", "-o", "-i", "--exclude-from="+includeFile, "-z")
-	if err != nil {
-		return nil, err
+	var ignored, included []string
+	errs := make([]error, 2)
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		ignored, errs[0] = lsFilesZ(ctx, repo, "ls-files", "-o", "-i", "--exclude-standard", "-z")
+	}()
+	go func() {
+		defer wg.Done()
+		included, errs[1] = lsFilesZ(ctx, repo, "ls-files", "-o", "-i", "--exclude-from="+includeFile, "-z")
+	}()
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			return nil, err
+		}
 	}
 	includedSet := make(map[string]bool, len(included))
 	for _, p := range included {
