@@ -7,10 +7,15 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 )
 
 var errIndexUnsupported = errors.New("index stat patch unsupported")
@@ -83,90 +88,109 @@ func patchWanted(name string, qualified map[string]bool) bool {
 	return qualified[name]
 }
 
-func patchIndexData(data []byte, root string, qualified map[string]bool) ([]byte, error) {
+type indexEntry struct {
+	off   int
+	path  string
+	oid   [20]byte
+	flags uint16
+}
+
+func parseIndex(data []byte) ([]indexEntry, int, error) {
 	if 32 > len(data) {
-		return nil, fmt.Errorf("%w: short index", errIndexCorrupt)
+		return nil, 0, fmt.Errorf("%w: short index", errIndexCorrupt)
 	}
 	if string(data[0:4]) != "DIRC" {
-		return nil, fmt.Errorf("%w: bad signature", errIndexCorrupt)
+		return nil, 0, fmt.Errorf("%w: bad signature", errIndexCorrupt)
 	}
 	if binary.BigEndian.Uint32(data[4:8]) != 2 {
-		return nil, fmt.Errorf("%w: version %d", errIndexUnsupported, binary.BigEndian.Uint32(data[4:8]))
+		return nil, 0, fmt.Errorf("%w: version %d", errIndexUnsupported, binary.BigEndian.Uint32(data[4:8]))
 	}
 	count := binary.BigEndian.Uint32(data[8:12])
 	bodyEnd := len(data) - 20
 	sum := sha1.Sum(data[:bodyEnd])
 	if !bytes.Equal(sum[:], data[bodyEnd:]) {
-		return nil, fmt.Errorf("%w: trailer mismatch", errIndexCorrupt)
+		return nil, 0, fmt.Errorf("%w: trailer mismatch", errIndexCorrupt)
 	}
-	out := make([]byte, len(data))
-	copy(out, data)
+	var entries []indexEntry
 	off := 12
-	patched := 0
 	for range count {
 		if 62 > bodyEnd-off {
-			return nil, fmt.Errorf("%w: truncated entry", errIndexCorrupt)
+			return nil, 0, fmt.Errorf("%w: truncated entry", errIndexCorrupt)
 		}
-		flags := binary.BigEndian.Uint16(out[off+60 : off+62])
+		flags := binary.BigEndian.Uint16(data[off+60 : off+62])
 		if flags>>14&1 == 1 {
-			return nil, fmt.Errorf("%w: extended flags", errIndexUnsupported)
+			return nil, 0, fmt.Errorf("%w: extended flags", errIndexUnsupported)
 		}
-		stage := (flags >> 12) & 3
 		nameStart := off + 62
 		nul := -1
 		for pos := nameStart; pos != bodyEnd; pos++ {
-			if out[pos] == 0 {
+			if data[pos] == 0 {
 				nul = pos
 				break
 			}
 		}
 		if nul == -1 {
-			return nil, fmt.Errorf("%w: unterminated name", errIndexCorrupt)
+			return nil, 0, fmt.Errorf("%w: unterminated name", errIndexCorrupt)
 		}
-		name := string(out[nameStart:nul])
 		total := (62 + (nul - nameStart) + 8) / 8 * 8
 		if total > bodyEnd-off {
-			return nil, fmt.Errorf("%w: entry overruns index", errIndexCorrupt)
+			return nil, 0, fmt.Errorf("%w: entry overruns index", errIndexCorrupt)
 		}
 		for pos := nul; pos != off+total; pos++ {
-			if out[pos] != 0 {
-				return nil, fmt.Errorf("%w: nonzero padding", errIndexCorrupt)
+			if data[pos] != 0 {
+				return nil, 0, fmt.Errorf("%w: nonzero padding", errIndexCorrupt)
 			}
 		}
-		if stage == 0 {
-			if patchWanted(name, qualified) {
-				n, err := patchEntryStat(out, off, root, name)
-				if err != nil {
-					return nil, err
+		entry := indexEntry{off: off, path: string(data[nameStart:nul]), flags: flags}
+		copy(entry.oid[:], data[off+40:off+60])
+		entries = append(entries, entry)
+		off = off + total
+	}
+	extOff := off
+	for bodyEnd > extOff {
+		if 8 > bodyEnd-extOff {
+			return nil, 0, fmt.Errorf("%w: truncated extension", errIndexCorrupt)
+		}
+		size := binary.BigEndian.Uint32(data[extOff+4 : extOff+8])
+		extOff = extOff + 8
+		if uint64(size) > uint64(bodyEnd-extOff) {
+			return nil, 0, fmt.Errorf("%w: extension overruns index", errIndexCorrupt)
+		}
+		extOff = extOff + int(size)
+	}
+	if extOff != bodyEnd {
+		return nil, 0, fmt.Errorf("%w: extension area mismatch", errIndexCorrupt)
+	}
+	return entries, bodyEnd, nil
+}
+
+func patchIndexData(data []byte, root string, qualified map[string]bool) ([]byte, error) {
+	entries, bodyEnd, err := parseIndex(data)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]byte, len(data))
+	copy(out, data)
+	patched := 0
+	for _, e := range entries {
+		if (e.flags>>12)&3 == 0 {
+			if patchWanted(e.path, qualified) {
+				n, perr := patchEntryStat(out, e.off, root, e.path)
+				if perr != nil {
+					return nil, perr
 				}
 				if n {
 					patched++
 				}
 			}
 		}
-		off = off + total
-	}
-	extOff := off
-	for bodyEnd > extOff {
-		if 8 > bodyEnd-extOff {
-			return nil, fmt.Errorf("%w: truncated extension", errIndexCorrupt)
-		}
-		size := binary.BigEndian.Uint32(out[extOff+4 : extOff+8])
-		extOff = extOff + 8
-		if uint64(size) > uint64(bodyEnd-extOff) {
-			return nil, fmt.Errorf("%w: extension overruns index", errIndexCorrupt)
-		}
-		extOff = extOff + int(size)
-	}
-	if extOff != bodyEnd {
-		return nil, fmt.Errorf("%w: extension area mismatch", errIndexCorrupt)
 	}
 	if patched == 0 {
 		if len(qualified) != 0 {
 			return nil, fmt.Errorf("%w: no entries patched", errIndexUnsupported)
 		}
 	}
-	sum = sha1.Sum(out[:bodyEnd])
+	sum := sha1.Sum(out[:bodyEnd])
 	copy(out[bodyEnd:], sum[:])
 	return out, nil
 }
@@ -278,4 +302,121 @@ func writeIndexAtomic(path string, perm os.FileMode, data []byte) error {
 	}
 	done = true
 	return nil
+}
+func blobMatches(path string, oid [20]byte) (bool, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	if !info.Mode().IsRegular() {
+		return false, nil
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return false, err
+	}
+	h := sha1.New()
+	if _, err := fmt.Fprintf(h, "blob %d\x00", st.Size()); err != nil {
+		return false, err
+	}
+	if _, err := io.Copy(h, f); err != nil {
+		return false, err
+	}
+	return bytes.Equal(h.Sum(nil), oid[:]), nil
+}
+
+func (r Repo) VerifyIndexHashes(ctx context.Context, worktreeRoot string, qualified map[string]bool) ([]string, error) {
+	format, err := r.ObjectFormat(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if format != "sha1" {
+		return nil, fmt.Errorf("%w: object format %s", errIndexUnsupported, format)
+	}
+	path, err := r.IndexPath(ctx)
+	if err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	entries, _, err := parseIndex(data)
+	if err != nil {
+		return nil, err
+	}
+	type hashTarget struct {
+		path string
+		oid  [20]byte
+		full string
+	}
+	var targets []hashTarget
+	for _, e := range entries {
+		if (e.flags>>12)&3 != 0 {
+			continue
+		}
+		if !patchWanted(e.path, qualified) {
+			continue
+		}
+		targets = append(targets, hashTarget{path: e.path, oid: e.oid, full: filepath.Join(worktreeRoot, filepath.FromSlash(e.path))})
+	}
+	if len(targets) == 0 {
+		return nil, nil
+	}
+	bad := make([]bool, len(targets))
+	errs := make([]error, len(targets))
+	workers := runtime.NumCPU()
+	if workers > 8 {
+		workers = 8
+	}
+	if workers > len(targets) {
+		workers = len(targets)
+	}
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				i := next.Add(1) - 1
+				if i >= int64(len(targets)) {
+					return
+				}
+				idx := int(i)
+				if cerr := ctx.Err(); cerr != nil {
+					errs[idx] = cerr
+					bad[idx] = true
+					continue
+				}
+				match, herr := blobMatches(targets[idx].full, targets[idx].oid)
+				if herr != nil {
+					errs[idx] = herr
+				}
+				bad[idx] = !match
+			}
+		}()
+	}
+	wg.Wait()
+	for i := range targets {
+		if errs[i] != nil {
+			return nil, errs[i]
+		}
+	}
+	var mismatched []string
+	for i := range targets {
+		if bad[i] {
+			mismatched = append(mismatched, targets[i].path)
+		}
+	}
+	sort.Strings(mismatched)
+	return mismatched, nil
 }

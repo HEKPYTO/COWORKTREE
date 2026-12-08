@@ -702,3 +702,86 @@ func TestAddSHA256RepoClean(t *testing.T) {
 		t.Fatalf("sha256 tracked = %q", data)
 	}
 }
+func TestAddFastIndexExecutes(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fast index unsupported on windows")
+	}
+	repo := makeRepo(t)
+	dst := filepath.Join(t.TempDir(), "wt")
+	var log bytes.Buffer
+	res, err := Add(context.Background(), repo, Request{Path: dst, Branch: "fastbr", Log: &log})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.fastIndexed {
+		t.Fatalf("fast index path did not execute, log=%q", log.String())
+	}
+	status := runGit(t, dst, "status", "--porcelain")
+	if strings.TrimSpace(status) != "" {
+		t.Fatalf("status not clean: %q", status)
+	}
+}
+
+func TestAddFastIndexWrongBytesFallsBack(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fast index unsupported on windows")
+	}
+	repo := makeRepo(t)
+	orig := afterClone
+	afterClone = func(dst string) {
+		_ = os.WriteFile(filepath.Join(dst, "tracked.txt"), []byte("wrong-bytes\n"), 0o644)
+		_ = os.Remove(filepath.Join(dst, "exec.sh"))
+	}
+	t.Cleanup(func() { afterClone = orig })
+	dst := filepath.Join(t.TempDir(), "wt")
+	res, err := Add(context.Background(), repo, Request{Path: dst, Branch: "wrongbr"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.fastIndexed {
+		t.Fatal("fast index must not be trusted with wrong bytes")
+	}
+	data, err := os.ReadFile(filepath.Join(dst, "tracked.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "tracked\n" {
+		t.Fatalf("reset did not restore HEAD content: %q", data)
+	}
+	execData, err := os.ReadFile(filepath.Join(dst, "exec.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(execData) != "#!/bin/sh\necho hi\n" {
+		t.Fatalf("missing cloned file not restored: %q", execData)
+	}
+	status := runGit(t, dst, "status", "--porcelain")
+	if strings.TrimSpace(status) != "" {
+		t.Fatalf("status not clean after fallback: %q", status)
+	}
+}
+
+func TestAddCloneErrorDisablesFastIndex(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fast index unsupported on windows")
+	}
+	repo := makeRepo(t)
+	orig := cloneDirQualifiedFn
+	cloneDirQualifiedFn = func(eng engine.Engine, srcRoot, dstRoot string, rels []string) (engine.Stats, error) {
+		stats, _ := eng.CloneDirQualified(srcRoot, dstRoot, rels)
+		return stats, errors.New("injected clone failure")
+	}
+	t.Cleanup(func() { cloneDirQualifiedFn = orig })
+	dst := filepath.Join(t.TempDir(), "wt")
+	res, err := Add(context.Background(), repo, Request{Path: dst, Branch: "cloneerrbr"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.fastIndexed {
+		t.Fatal("fast index must stay off after clone error")
+	}
+	status := runGit(t, dst, "status", "--porcelain")
+	if strings.TrimSpace(status) != "" {
+		t.Fatalf("status not clean: %q", status)
+	}
+}
