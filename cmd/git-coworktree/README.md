@@ -1,12 +1,15 @@
 # cmd/git-coworktree
 
+Part of [git-coworktree](../../README.md), the root README.
+
 Binary entrypoint for `git coworktree`. The binary is named
 `git-coworktree`; git dispatches `git coworktree ...` to it.
 
 ## Behavior
 
 - Supported `add` subset: `-b`, `-B`, `--detach`, `-f`, `--force`,
-  `--strict`, `--`, a path, and an optional commit. Seeded `add` prints
+  `--strict`, `--no-fast-index`, `--`, a path, and an optional commit.
+  Seeded `add` prints
   one report line, for example `(reflinked) files=302
   payload_files=4000 apparent=39845888B payload_apparent=131072000B
   disk=307200B`.
@@ -14,6 +17,10 @@ Binary entrypoint for `git coworktree`. The binary is named
   destination filesystems, probe result, strict state, and warnings.
   It creates no worktree and exits nonzero outside a repository or on
   an unsupported git version.
+- `completion bash|zsh|fish` prints a shell completion script for
+  both direct `git-coworktree` and dispatched `git coworktree`
+  invocations. See the root README for install steps, including
+  fish startup sourcing for dispatch.
 - `list --sizes` prints path, branch or detached head, apparent
   bytes, and disk bytes per worktree, excluding each worktree's
   `.git` entry. Plain `list` stays byte-identical to native git.
