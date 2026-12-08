@@ -3,6 +3,7 @@ set -u
 bin="${SMOKE_BIN:?SMOKE_BIN required}"
 work_parent="${SMOKE_WORK:?SMOKE_WORK required}"
 failed=0
+case_failed=0
 case_name=""
 normalize() {
   p="$1"
@@ -52,12 +53,36 @@ cat >"$ps_dir/sddl.ps1" <<'PS_EOF'
 param([string]$Path)
 Write-Output (Get-Acl -LiteralPath $Path).Sddl
 PS_EOF
+cat >"$ps_dir/mkdir-long.ps1" <<'PS_EOF'
+param([string]$Path)
+New-Item -ItemType Directory -Force -Path ("\\?\" + $Path) | Out-Null
+Write-Output "ok"
+PS_EOF
+cat >"$ps_dir/write-long.ps1" <<'PS_EOF'
+param([string]$Path, [string]$Content)
+[System.IO.File]::WriteAllText("\\?\" + $Path, $Content)
+Write-Output "ok"
+PS_EOF
+cat >"$ps_dir/mklink.ps1" <<'PS_EOF'
+param([string]$Path, [string]$Target)
+$ErrorActionPreference = 'Stop'
+New-Item -ItemType SymbolicLink -Path $Path -Target $Target | Out-Null
+$i = Get-Item -LiteralPath $Path
+Write-Output ("link:" + $i.LinkType + ":" + $i.Target)
+PS_EOF
+cat >"$ps_dir/linkinfo.ps1" <<'PS_EOF'
+param([string]$Path)
+$i = Get-Item -LiteralPath $Path -ErrorAction SilentlyContinue
+if (-not $i) { Write-Output "missing"; exit 0 }
+if ($i.LinkType) { Write-Output ("link:" + $i.LinkType + ":" + $i.Target) } else { Write-Output "file" }
+PS_EOF
 pass_case() {
   echo "CASE $case_name: PASS $*"
 }
 fail_case() {
   echo "CASE $case_name: FAIL $*"
   failed=1
+  case_failed=1
 }
 winpath() {
   cygpath -w "$1"
@@ -129,57 +154,67 @@ letter="$(printf '%s' "$(winpath "$work_parent")" | cut -c1)"
 echo "work volume drive=$letter fs=$(powershell.exe -NoProfile -Command "(Get-Volume -DriveLetter '$letter' -ErrorAction SilentlyContinue).FileSystemType" 2>&1)"
 echo "binary: $bin"
 case_name=longpath
+case_failed=0
 rel=""
 i=1
 while [ "$i" -le 8 ]; do
   rel="${rel}aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa$(printf '%02d' "$i")/"
   i=$((i + 1))
 done
-lp_repo="$work_parent/longpath/${rel}repo"
-lp_wt="$work_parent/longpath/${rel}wt-long"
+lp_repo="$work_parent/longpath/repo"
+lp_wt="$work_parent/longpath/wt-long"
 lp_file="$lp_repo/${rel}deep.txt"
 lp_dest="$lp_wt/${rel}deep.txt"
 if init_repo "$lp_repo"; then
-  if mkdir -p "$lp_repo/$rel"; then
-    len_file=${#lp_file}
-    len_dest=${#lp_dest}
-    echo "longpath fixture file path len=$len_file dest len=$len_dest"
-    if [ "$len_file" -gt 260 ] && [ "$len_dest" -gt 260 ]; then
-      printf 'deep\n' >"$lp_file" || fail_case "cannot write deep fixture file"
-      if [ "$failed" = 0 ]; then
-        git -C "$lp_repo" add . >/dev/null 2>&1 && git -C "$lp_repo" commit -q -m init
-        if [ $? -ne 0 ]; then
-          fail_case "fixture commit failed"
+  mkdir_out="$(run_ps "$ps_dir/mkdir-long.ps1" "$(winpath "$lp_repo/$rel")")"
+  echo "longpath mkdir-long: $mkdir_out"
+  len_file=${#lp_file}
+  len_dest=${#lp_dest}
+  echo "longpath fixture file path len=$len_file dest len=$len_dest"
+  if [ "$mkdir_out" != ok ]; then
+    fail_case "cannot create deep directory path via PowerShell"
+  elif [ "$len_file" -le 260 ] || [ "$len_dest" -le 260 ]; then
+    fail_case "fixture path length not over 260"
+  else
+    write_out="$(run_ps "$ps_dir/write-long.ps1" "$(winpath "$lp_file")" deep)"
+    echo "longpath write-long: $write_out"
+    if [ "$write_out" != ok ]; then
+      fail_case "cannot write deep fixture file via PowerShell"
+    else
+      git -C "$lp_repo" add . >/dev/null 2>&1
+      if [ $? -ne 0 ]; then
+        fail_case "fixture git add failed"
+      fi
+      git -C "$lp_repo" commit -q -m init
+      if [ $? -ne 0 ]; then
+        fail_case "fixture commit failed"
+      fi
+      if [ "$case_failed" = 0 ]; then
+        run_add "$lp_repo" "$lp_wt" longsmoke
+        if [ "$ADD_EXIT" -eq 0 ]; then
+          case "$ADD_OUT" in
+            "(reflinked)"*|"(full copy)"*)
+              if [ "$(cat "$lp_dest" 2>/dev/null)" = deep ] && check_clean "$lp_wt"; then
+                pass_case "success stdout=$ADD_OUT"
+              else
+                fail_case "success exit but dest content or status wrong"
+              fi
+              ;;
+            *) fail_case "success exit but unexpected stdout: $ADD_OUT" ;;
+          esac
+        elif refused_clean "$lp_repo" "$lp_wt"; then
+          pass_case "correct refusal exit=$ADD_EXIT stdout=$ADD_OUT"
         else
-          run_add "$lp_repo" "$lp_wt" longsmoke
-          if [ "$ADD_EXIT" -eq 0 ]; then
-            case "$ADD_OUT" in
-              "(reflinked)"*|"(full copy)"*)
-                if [ "$(cat "$lp_dest" 2>/dev/null)" = deep ] && check_clean "$lp_wt"; then
-                  pass_case "success stdout=$ADD_OUT"
-                else
-                  fail_case "success exit but dest content or status wrong"
-                fi
-                ;;
-              *) fail_case "success exit but unexpected stdout: $ADD_OUT" ;;
-            esac
-          elif refused_clean "$lp_repo" "$lp_wt"; then
-            pass_case "correct refusal exit=$ADD_EXIT stdout=$ADD_OUT"
-          else
-            fail_case "unexpected outcome exit=$ADD_EXIT stdout=$ADD_OUT"
-          fi
+          fail_case "unexpected outcome exit=$ADD_EXIT stdout=$ADD_OUT"
         fi
       fi
-    else
-      fail_case "fixture path length not over 260"
     fi
-  else
-    fail_case "cannot create deep directory path"
   fi
 else
   fail_case "cannot init repo"
 fi
 case_name=acl-readonly
+case_failed=0
 aclr_repo="$work_parent/acl-ro/repo"
 aclr_wt="$work_parent/acl-ro/wt-aclro"
 if init_repo "$aclr_repo"; then
@@ -215,6 +250,7 @@ else
   fail_case "cannot init repo"
 fi
 case_name=acl-deny
+case_failed=0
 acld_repo="$work_parent/acl-deny/repo"
 acld_wt="$work_parent/acl-deny/wt-acldeny"
 if init_repo "$acld_repo"; then
@@ -252,33 +288,40 @@ else
   fail_case "cannot init repo"
 fi
 case_name=symlink
+case_failed=0
 sym_repo="$work_parent/symlink/repo"
 sym_wt="$work_parent/symlink/wt-sym"
 if init_repo "$sym_repo"; then
-  printf 'targetdata\n' >"$sym_repo/target.txt"
+  printf 'targetdata
+' >"$sym_repo/target.txt"
   git -C "$sym_repo" add target.txt && git -C "$sym_repo" commit -q -m target
   blob="$(printf 'target.txt' | git -C "$sym_repo" hash-object -w --stdin)"
   git -C "$sym_repo" update-index --add --cacheinfo "120000,$blob,link.txt"
   git -C "$sym_repo" commit -q -m addlink
   git -C "$sym_repo" reset --hard -q HEAD
   echo "symlink core.symlinks=$(git -C "$sym_repo" config core.symlinks 2>/dev/null || echo unset)"
-  if [ -L "$sym_repo/link.txt" ]; then
-    echo "symlink source link.txt is symlink -> $(readlink "$sym_repo/link.txt")"
-  else
-    echo "symlink source link.txt is regular file content=$(cat "$sym_repo/link.txt" 2>/dev/null)"
-  fi
+  echo "symlink source linkinfo: $(run_ps "$ps_dir/linkinfo.ps1" "$(winpath "$sym_repo/link.txt")")"
   privileged=0
-  if ln -s target.txt "$sym_repo/fslink.txt" 2>/dev/null && [ -L "$sym_repo/fslink.txt" ]; then
-    privileged=1
-    echo "symlink fs creation succeeded (privileged)"
-    rm -f "$sym_repo/fslink.txt"
-    ln -s target.txt "$sym_repo/payload-link.txt" || fail_case "cannot create payload symlink fixture"
-    [ -L "$sym_repo/payload-link.txt" ] || fail_case "payload symlink fixture is not a symlink"
-  else
-    rm -f "$sym_repo/fslink.txt"
-    echo "symlink fs creation not privileged (no symlink created)"
-  fi
-  if [ "$failed" = 0 ]; then
+  probe_out="$(run_ps "$ps_dir/mklink.ps1" "$(winpath "$sym_repo/fslink.txt")" target.txt 2>&1)"
+  echo "symlink privilege probe mklink: $probe_out"
+  case "$probe_out" in
+    link:*)
+      privileged=1
+      echo "symlink creation privileged"
+      rm -f "$sym_repo/fslink.txt"
+      payload_out="$(run_ps "$ps_dir/mklink.ps1" "$(winpath "$sym_repo/payload-link.txt")" target.txt 2>&1)"
+      echo "symlink payload-link mklink: $payload_out"
+      case "$payload_out" in
+        link:*) ;;
+        *) fail_case "payload symlink fixture creation failed: $payload_out" ;;
+      esac
+      ;;
+    *)
+      rm -f "$sym_repo/fslink.txt"
+      echo "symlink creation not privileged"
+      ;;
+  esac
+  if [ "$case_failed" = 0 ]; then
     run_add "$sym_repo" "$sym_wt" symsmoke
     if [ "$ADD_EXIT" -ne 0 ]; then
       if [ "$privileged" = 0 ] && refused_clean "$sym_repo" "$sym_wt"; then
@@ -288,26 +331,22 @@ if init_repo "$sym_repo"; then
       fi
     else
       ok=1
-      if [ -L "$sym_wt/link.txt" ]; then
-        rl="$(readlink "$sym_wt/link.txt")"
-        echo "symlink dest link.txt symlink -> $rl"
-        [ "$rl" = target.txt ] || ok=0
-      elif [ -f "$sym_wt/link.txt" ]; then
-        echo "symlink dest link.txt regular content=$(cat "$sym_wt/link.txt")"
-        [ "$(cat "$sym_wt/link.txt")" = target.txt ] || ok=0
-      else
-        echo "symlink dest link.txt missing"
-        ok=0
-      fi
+      dest_link="$(run_ps "$ps_dir/linkinfo.ps1" "$(winpath "$sym_wt/link.txt")")"
+      echo "symlink dest linkinfo: $dest_link"
+      case "$dest_link" in
+        link:*:*target.txt*) ;;
+        file)
+          [ "$(cat "$sym_wt/link.txt" 2>/dev/null)" = target.txt ] || ok=0
+          ;;
+        *) ok=0 ;;
+      esac
       if [ "$privileged" = 1 ]; then
-        if [ -L "$sym_wt/payload-link.txt" ]; then
-          prl="$(readlink "$sym_wt/payload-link.txt")"
-          echo "symlink dest payload-link.txt symlink -> $prl"
-          [ "$prl" = target.txt ] || ok=0
-        else
-          echo "symlink dest payload-link.txt is not a symlink"
-          ok=0
-        fi
+        dest_payload="$(run_ps "$ps_dir/linkinfo.ps1" "$(winpath "$sym_wt/payload-link.txt")")"
+        echo "symlink dest payload-linkinfo: $dest_payload"
+        case "$dest_payload" in
+          link:*:*target.txt*) ;;
+          *) ok=0 ;;
+        esac
         check_clean "$sym_wt" -uno || ok=0
       else
         check_clean "$sym_wt" || ok=0
@@ -325,6 +364,7 @@ else
   fail_case "cannot init repo"
 fi
 case_name=case
+case_failed=0
 case_repo="$work_parent/case/repo"
 case_wt="$work_parent/case/wt-case"
 case_wt2="$work_parent/case/wt-case2"
@@ -344,7 +384,7 @@ if init_repo "$case_repo"; then
     (cd "$case_repo" && git coworktree list) >"$work_parent/case-list-cowork.txt" 2>/dev/null
     (cd "$case_repo" && git worktree list) >"$work_parent/case-list-worktree.txt" 2>/dev/null
     cmp -s "$work_parent/case-list-cowork.txt" "$work_parent/case-list-worktree.txt" || fail_case "list differs from git worktree list"
-    if [ "$failed" = 0 ]; then
+    if [ "$case_failed" = 0 ]; then
       if git -C "$case_repo" mv -f ReadMe.txt README.txt 2>"$work_parent/case-mv.err" && git -C "$case_repo" commit -q -m renamecase; then
         run_add "$case_repo" "$case_wt2" casesmoke2
         if [ "$ADD_EXIT" -ne 0 ]; then
