@@ -978,3 +978,15 @@ func TestAddExplicitCommit(t *testing.T) {
 		t.Fatalf("dest HEAD = %q, want explicit commit %q", head, oid1)
 	}
 }
+
+func TestResultSummaryAndDiskUsed(t *testing.T) {
+	res := Result{Mode: engine.FullCopy, Files: 2, PayloadFiles: 3, Apparent: 40, PayloadApparent: 50, DiskBefore: 1000, DiskAfter: 250}
+	want := "(full copy) files=2 payload_files=3 apparent=40B payload_apparent=50B disk=750B\n"
+	if got := res.Summary(); got != want {
+		t.Fatalf("Summary() = %q want %q", got, want)
+	}
+	grown := Result{Mode: engine.Refused, DiskBefore: 10, DiskAfter: 20}
+	if got := grown.DiskUsed(); got != 0 {
+		t.Fatalf("DiskUsed() = %d want 0 when free space grows", got)
+	}
+}
