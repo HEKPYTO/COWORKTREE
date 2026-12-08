@@ -1,0 +1,106 @@
+package main
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func countTestRegular(t *testing.T, root string) int64 {
+	t.Helper()
+	var count int64
+	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.Type().IsRegular() {
+			count++
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return count
+}
+
+func TestGenerateFixture(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	root := t.TempDir()
+	cfg := FixtureConfig{
+		Tracked:      5,
+		Payload:      10,
+		TrackedBytes: 1024,
+		PayloadBytes: 512,
+		SparseBytes:  1024 * 1024,
+	}
+	if err := GenerateFixture(root, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got := countTestRegular(t, filepath.Join(root, "src")); got != 5 {
+		t.Fatalf("tracked count = %d, want 5", got)
+	}
+	if got := countTestRegular(t, filepath.Join(root, "node_modules")); got != ExpectedPayloadRegular(cfg) {
+		t.Fatalf("payload count = %d, want %d", got, ExpectedPayloadRegular(cfg))
+	}
+	a, err := os.Stat(filepath.Join(root, "node_modules", "pkg", "f00000.dat"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.Stat(filepath.Join(root, "node_modules", "pkg", "f00000_hardlink.dat"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(a, b) {
+		t.Fatal("hardlink twin is not same file")
+	}
+	if _, err := os.Lstat(filepath.Join(root, "node_modules", "pkg", "link_rel")); err == nil {
+		rel, err := os.Readlink(filepath.Join(root, "node_modules", "pkg", "link_rel"))
+		if err != nil || rel != "f00000.dat" {
+			t.Fatalf("link_rel = %q err %v", rel, err)
+		}
+	} else if !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(root, "node_modules", "pkg", "link_abs")); err == nil {
+		abs, err := os.Readlink(filepath.Join(root, "node_modules", "pkg", "link_abs"))
+		if err != nil || !filepath.IsAbs(abs) {
+			t.Fatalf("link_abs = %q err %v", abs, err)
+		}
+	} else if !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(filepath.Join(root, "node_modules", "pkg", "sparse.dat"))
+	if err != nil || info.Size() != cfg.SparseBytes {
+		t.Fatalf("sparse size = %d err %v", info.Size(), err)
+	}
+	execInfo, err := os.Stat(filepath.Join(root, "node_modules", "pkg", "exec.sh"))
+	if err != nil || execInfo.Mode()&0o111 == 0 {
+		t.Fatalf("exec.sh mode = %v err %v", execInfo.Mode(), err)
+	}
+	tool, err := os.ReadFile(filepath.Join(root, "venv", "bin", "tool"))
+	if err != nil || !strings.HasPrefix(string(tool), "#!"+filepath.Join(root, "venv", "bin", "python")) {
+		t.Fatalf("venv tool = %q err %v", tool, err)
+	}
+	activate, err := os.ReadFile(filepath.Join(root, "venv", "bin", "activate"))
+	if err != nil || !strings.Contains(string(activate), "VIRTUAL_ENV=") {
+		t.Fatalf("activate = %q err %v", activate, err)
+	}
+	pyvenv, err := os.ReadFile(filepath.Join(root, "venv", "pyvenv.cfg"))
+	if err != nil || !strings.Contains(string(pyvenv), "home = ") {
+		t.Fatalf("pyvenv.cfg = %q err %v", pyvenv, err)
+	}
+	env, err := os.ReadFile(filepath.Join(root, ".env"))
+	if err != nil || string(env) != "SECRET=fixture\n" {
+		t.Fatalf(".env = %q err %v", env, err)
+	}
+	cmd := exec.Command("git", "-C", root, "status", "--porcelain")
+	out, err := cmd.CombinedOutput()
+	if err != nil || len(out) != 0 {
+		t.Fatalf("status = %q err %v", out, err)
+	}
+}

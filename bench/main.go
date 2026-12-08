@@ -1,0 +1,156 @@
+package main
+
+import (
+	"flag"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+)
+
+func copySide() SideResult {
+	switch runtime.GOOS {
+	case "darwin":
+		if path, err := exec.LookPath("cp"); err == nil {
+			return SideResult{Name: "copy", Binary: "cp -c -R (" + path + ")"}
+		}
+	case "linux":
+		if path, err := exec.LookPath("cp"); err == nil {
+			return SideResult{Name: "copy", Binary: "cp --reflink=auto -a (" + path + ")"}
+		}
+	}
+	return SideResult{Name: "copy", Binary: "not run", NotRun: true}
+}
+
+func oracleSide(path string) SideResult {
+	if !resolveBinary(path) {
+		return SideResult{Name: "oracle", Binary: "not run", NotRun: true, PayloadPlaced: true}
+	}
+	label := path
+	if sum, err := hashFile(path); err == nil {
+		label = fmt.Sprintf("%s sha256:%x", path, sum)
+	}
+	return SideResult{Name: "oracle", Binary: label, PayloadPlaced: true}
+}
+
+func regenCommand(runs int, warmup int, ours string, oracle string, cfg FixtureConfig, out string) string {
+	parts := []string{"go", "run", "./bench", fmt.Sprintf("-runs=%d", runs), fmt.Sprintf("-warmup=%d", warmup)}
+	if ours != "" {
+		parts = append(parts, "-ours="+ours)
+	}
+	if oracle != "" {
+		parts = append(parts, "-oracle="+oracle)
+	}
+	parts = append(parts,
+		fmt.Sprintf("-tracked=%d", cfg.Tracked),
+		fmt.Sprintf("-payload=%d", cfg.Payload),
+		fmt.Sprintf("-tracked-bytes=%d", cfg.TrackedBytes),
+		fmt.Sprintf("-payload-bytes=%d", cfg.PayloadBytes),
+		fmt.Sprintf("-sparse-bytes=%d", cfg.SparseBytes),
+	)
+	if out != "" {
+		parts = append(parts, "-out="+out)
+	}
+	return strings.Join(parts, " ")
+}
+
+func main() {
+	cfg := DefaultFixtureConfig()
+	runs := flag.Int("runs", 10, "timed runs per side")
+	warmup := flag.Int("warmup", 2, "warmup runs per side, discarded")
+	ours := flag.String("ours", "", "path to ours binary (for example /tmp/git-coworktree-test/git-coworktree)")
+	oracle := flag.String("oracle", "", "path to oracle binary")
+	out := flag.String("out", "", "results file path (default bench/results-DATE-OS.md)")
+	flag.IntVar(&cfg.Tracked, "tracked", cfg.Tracked, "tracked file count")
+	flag.IntVar(&cfg.Payload, "payload", cfg.Payload, "payload file count")
+	flag.Int64Var(&cfg.TrackedBytes, "tracked-bytes", cfg.TrackedBytes, "bytes per tracked file")
+	flag.Int64Var(&cfg.PayloadBytes, "payload-bytes", cfg.PayloadBytes, "bytes per payload file")
+	flag.Int64Var(&cfg.SparseBytes, "sparse-bytes", cfg.SparseBytes, "sparse file size")
+	flag.Parse()
+	if !(*runs > 0) {
+		fmt.Fprintln(os.Stderr, "-runs must be positive")
+		os.Exit(2)
+	}
+	if 0 > *warmup {
+		fmt.Fprintln(os.Stderr, "-warmup must not be negative")
+		os.Exit(2)
+	}
+	checks := []struct {
+		name string
+		bad  bool
+	}{
+		{"-tracked must be >= 1", 1 > cfg.Tracked},
+		{"-payload must be >= 1", 1 > cfg.Payload},
+		{"-tracked-bytes must be > 0", 0 >= cfg.TrackedBytes},
+		{"-payload-bytes must be > 0", 0 >= cfg.PayloadBytes},
+		{"-sparse-bytes must be >= 0", 0 > cfg.SparseBytes},
+	}
+	for _, check := range checks {
+		if check.bad {
+			fmt.Fprintln(os.Stderr, check.name)
+			os.Exit(2)
+		}
+	}
+	tmpRoot, err := os.MkdirTemp("", "coworktree-bench-*")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	defer os.RemoveAll(tmpRoot)
+	src := filepath.Join(tmpRoot, "repo")
+	if err := GenerateFixture(src, cfg); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	gitPath, _ := exec.LookPath("git")
+	gitLabel := gitVersion()
+	if gitPath != "" {
+		gitLabel = gitLabel + " (" + gitPath + ")"
+	}
+	oursSide := SideResult{Name: "ours", Binary: "not run", NotRun: true}
+	if resolveBinary(*ours) {
+		oursSide = SideResult{Name: "ours", Binary: *ours}
+	}
+	sides := []SideResult{
+		{Name: "native", Binary: gitLabel},
+		copySide(),
+		oursSide,
+		oracleSide(*oracle),
+	}
+	freeStart, freeErr := freeBytes(tmpRoot)
+	if freeErr != nil {
+		fmt.Fprintf(os.Stderr, "free bytes at start: %v\n", freeErr)
+	}
+	results := collectRuns(src, cfg, sides, *ours, *oracle, *warmup, *runs, tmpRoot)
+	now := time.Now()
+	hostname, _ := os.Hostname()
+	outPath := *out
+	if outPath == "" {
+		outPath = filepath.Join("bench", fmt.Sprintf("results-%s-%s.md", now.Format("20060102"), runtime.GOOS))
+	}
+	report := Report{
+		Date:      now.Format("2006-01-02"),
+		OS:        runtime.GOOS + "/" + runtime.GOARCH,
+		Machine:   hostname,
+		Cores:     coreCount(),
+		Load:      loadAverage(),
+		Git:       gitVersion(),
+		Go:        goVersion(),
+		FreeStart: freeStart,
+		Fixture:   cfg,
+		Runs:      *runs,
+		Warmup:    *warmup,
+		Regen:     regenCommand(*runs, *warmup, *ours, *oracle, cfg, *out),
+		Sides:     results,
+	}
+	text := FormatReport(report)
+	if err := os.WriteFile(outPath, []byte(text), 0o644); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	fmt.Print(text)
+	fmt.Fprintf(os.Stderr, "wrote %s\n", outPath)
+}
