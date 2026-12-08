@@ -126,3 +126,34 @@ func TestProbeDoesNotLeaveFiles(t *testing.T) {
 		t.Fatalf("probe left %d entries", len(entries))
 	}
 }
+
+func TestCloneDirQualifiedHardlinkFirstCloneFails(t *testing.T) {
+	dir := t.TempDir()
+	srcRoot := filepath.Join(dir, "src")
+	dstRoot := filepath.Join(dir, "dst")
+	mtime := time.Now()
+	writeSrc(t, filepath.Join(srcRoot, "a.txt"), "shared\n", 0o644, mtime)
+	if err := os.Link(filepath.Join(srcRoot, "a.txt"), filepath.Join(srcRoot, "b.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dstRoot, "a.txt"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dstRoot, "a.txt", "inner"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stats, err := New().CloneDirQualified(srcRoot, dstRoot, []string{"a.txt", "b.txt"})
+	if err == nil {
+		t.Fatal("expected first clone failure to be reported")
+	}
+	if stats.Files != 1 {
+		t.Fatalf("files = %d want 1 (only b.txt cloned fresh)", stats.Files)
+	}
+	data, err := os.ReadFile(filepath.Join(dstRoot, "b.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "shared\n" {
+		t.Fatalf("b.txt content = %q", data)
+	}
+}
