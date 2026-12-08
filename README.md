@@ -82,6 +82,10 @@ A successful add prints one line:
 ```
 
 `git coworktree list` prints exactly the same text as `git worktree list`.
+Plain `list` uses a native fast path only for ordinary repositories with
+no `core.abbrev`, `core.worktree`, or true `core.bare` config in any scope
+and no detached, locked, bare, or prunable worktrees; every other case
+goes through native git.
 
 Opt-in lifecycle commands report without changing native behavior:
 
@@ -137,28 +141,29 @@ never removed. The Claude `WorktreeCreate` adapter is the separate
 ## Benchmark
 
 Tracked plus payload fixture (300 tracked files x 128 KiB, 4000 payload
-files x 32 KiB), APFS volume, 8 cores, 10 alternating runs after 2
-warmups, host load 4.24 to 4.44.
+files x 32 KiB), APFS volume, Apple M2, 8 cores, 10 alternating runs
+after 2 warmups, host load 4.05 falling to 3.21 during the run.
 
 All metrics: lower is better. Bold marks the best value per metric.
 
 | Metric (lower is better) | coworktree | incumbent v0.1.1 | Ratio ours/incumbent |
 | --- | --- | --- | --- |
-| Add wall, median | 0.375 s | **0.353 s** | 1.062 |
-| Peak RSS | 11.09 MB | **10.65 MB** | 1.042 |
-| Cold list | **0.150 s** | 0.354 s | 0.424 |
-| Warm list, median | 17.4 ms | **17.0 ms** | 1.025 |
-| `df` delta, median | **0.6 MB** | 1.2 MB | 0.473 |
+| Add wall, median | **0.252 s** | 0.253 s | 0.996 |
+| Peak RSS | **10.21 MB** | 10.24 MB | 0.997 |
+| Cold list | **0.088 s** | 0.098 s | 0.901 |
+| Warm list, median | **8.7 ms** | 13.8 ms | 0.628 |
+| `df` delta, median | **1.21 MB** | 1.36 MB | 0.888 |
 
-Disk comparison is inconclusive: the per-run `df` sample ranges overlap
-(ours 557056..1323008 bytes, incumbent 585728..1282048 bytes), so the
-median ratio alone supports no disk gain claim. Add wall, peak RSS, and
-warm start are parity at best on this loaded run and fail the 1.0
-gate. Cold list is one first-exec sample per side, so 0.424 is not a
-proven gain. No time or disk claim is made. Native
-`git worktree add` places tracked files only, so its disk number is
-not comparable. Full protocol, harness, and raw data:
-[`bench/README.md`](bench/README.md).
+Add wall, peak RSS, and cold list pass the 1.0 gate in this run by less
+than 1, 1, and 10 percent, so treat them as parity, not proven gains.
+Cold list and peak RSS are single samples per side; cold list also pays
+the first-exec scan of a freshly staged binary on both sides (about
+100 ms in isolation, with wide spread). The warm list gain repeats
+across runs (ratios 0.56 to 0.65). The pre-change baseline on this host
+failed the gate (add wall 0.897, peak RSS 1.058, cold list 0.302, warm
+list 1.021, `df` 0.860). Native `git worktree add` places tracked files
+only, so its disk number is not comparable. Full protocol, harness, and
+raw data: [`bench/README.md`](bench/README.md).
 
 ## Build and test
 
