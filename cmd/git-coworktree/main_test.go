@@ -285,7 +285,23 @@ func TestCompletionBehavioralBashAndZsh(t *testing.T) {
 		}
 	}
 	fishOut := run(t, t.TempDir(), bin, "completion", "fish")
-	if !strings.Contains(fishOut, "complete -c git -n") {
-		t.Fatalf("fish missing git dispatch registration: %q", fishOut)
+	if !strings.Contains(fishOut, "function __git_coworktree_tokens") {
+		t.Fatalf("fish missing token helper: %q", fishOut)
+	}
+	dispatch := 0
+	for _, line := range strings.Split(fishOut, "\n") {
+		if !strings.HasPrefix(line, "complete -c git -n ") {
+			continue
+		}
+		dispatch++
+		if !strings.Contains(line, "\"__git_coworktree_tokens; and ") {
+			t.Fatalf("fish dispatch condition not token-scoped: %q", line)
+		}
+		if strings.Contains(line, "__fish_seen_subcommand_from coworktree") {
+			t.Fatalf("fish dispatch condition still unscoped: %q", line)
+		}
+	}
+	if dispatch == 0 {
+		t.Fatal("fish missing git dispatch registrations")
 	}
 }
