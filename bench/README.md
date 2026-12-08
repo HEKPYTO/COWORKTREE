@@ -82,16 +82,16 @@ the tracked fixture tree (`src/`) only into a `--no-checkout` worktree,
 then runs `reset --hard`. Do not present `df` deltas as same-work
 comparisons across sides with different payload support.
 
-### SOTA mode (`-sota`)
+### Comparison mode (`-compare`)
 
 Equal-work ours-vs-oracle comparison on one generated fixture. Run from
-the repo root (build ours first, e.g. `go build -o /tmp/git-coworktree-sota ./cmd/git-coworktree`):
+the repo root (build ours first, e.g. `go build -o /tmp/git-coworktree-compare ./cmd/git-coworktree`):
 
 ```sh
-go run ./bench -sota -runs 10 -warmup 2 -ours /tmp/git-coworktree-sota -oracle /tmp/coworktree-oracle/git-coworktree -json /tmp/sota.json
+go run ./bench -compare -runs 10 -warmup 2 -ours /tmp/git-coworktree-compare -oracle /tmp/coworktree-oracle/git-coworktree -json /tmp/compare.json
 ```
 
-Additional flag: `-json path` (JSON detail output, default `sota.json`).
+Additional flag: `-json path` (JSON detail output, default `compare.json`).
 Metrics, all ours/oracle ratios with lower better and target maximum 1.0:
 `add` wall (median of `-runs` after `-warmup` discarded, side order
 counterbalanced per round on the shared fixture, with the cleanliness,
@@ -132,11 +132,14 @@ native: fail, ours is slower. Equal-work claim vs the oracle: ours median
 Payload placement was the new per-file clone cost profiled
 and reduced; the losses above are recorded as measured.
 
-The 10-run SOTA comparison cited in the root README (ours median df
-0.6 MB vs oracle 1.2 MB) is inconclusive on disk: the per-run df
-ranges overlap (ours 557056..1323008 bytes, oracle
-585728..1282048 bytes), so by step 8 the medians support no disk
-gain claim.
+## Comparison results (final quiesced run pending)
+
+The final quiesced ours-vs-oracle comparison run lands with the release gate
+and replaces the loaded-host figures above. This section will hold the
+final per-metric ratios (add wall, peak RSS, cold list, warm list,
+`df`), the gate verdict (every ratio at most 1.0), and a link to the
+comparison JSON output. Until then, treat earlier tables as loaded-host
+observations, not final numbers.
 
 Regenerate with a release binary and an oracle path:
 

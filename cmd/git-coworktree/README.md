@@ -26,7 +26,10 @@ Binary entrypoint for `git coworktree`. The binary is named
   the leading `v` and the short commit through `-ldflags`.
 - `list --sizes` prints path, branch or detached head, apparent
   bytes, and disk bytes per worktree, excluding each worktree's
-  `.git` entry. Plain `list` stays byte-identical to native git.
+  `.git` entry. Plain `list` stays byte-identical to native git: it
+  uses the native fast path only in ordinary repositories (see the
+  root README for the fallback conditions) and calls native git in
+  every other case.
 - `prune` extensions `--older-than DURATION`, `--merged`, and
   `--max-size BYTES` require `--dry-run`. They print candidates and
   refusals (dirty worktrees always refused) and remove nothing.
@@ -53,7 +56,7 @@ PATH=/tmp/git-coworktree-test:$PATH git coworktree list
 ```
 
 `git coworktree list` must print exactly the same text as
-`git worktree list` and exit 0. Cross-builds:
+`git worktree list` in an ordinary repository and exit 0. Cross-builds:
 
 ```sh
 GOOS=windows GOARCH=amd64 go build -o /tmp/coworktree-windows.exe ./cmd/git-coworktree
@@ -64,7 +67,8 @@ GOOS=linux GOARCH=amd64 go build -o /tmp/coworktree-linux ./cmd/git-coworktree
 
 Pushing a `v*` tag runs `.github/workflows/release.yml`, which calls
 `scripts/build-release.sh VERSION COMMIT dist`. For version `0.1.0` it
-uploads these assets to the GitHub release for the tag:
+uploads these assets to an existing GitHub release for the tag; the
+workflow does not create the release:
 
 - `git-coworktree_0.1.0_darwin_amd64.tar.gz`
 - `git-coworktree_0.1.0_darwin_arm64.tar.gz`
