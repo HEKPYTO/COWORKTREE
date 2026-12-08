@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"coworktree/internal/engine"
@@ -87,6 +88,64 @@ func Blocked(repoRoot string, qualified []string) (map[string]bool, map[string]b
 	return files, dirs, warnings, nil
 }
 
+func Qualified(ctx context.Context, repo gitx.Repo, srcRoot string) ([]string, error) {
+	dirty, err := repo.StatusPorcelainZ(ctx)
+	if err != nil {
+		return nil, err
+	}
+	modes, err := repo.LsFilesModes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	flags, err := repo.LsFilesFlags(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var candidates []string
+	for path, mode := range modes {
+		if mode != "100644" && mode != "100755" {
+			continue
+		}
+		if _, isDirty := dirty[path]; isDirty {
+			continue
+		}
+		f := flags[path]
+		if f.SkipWorktree || f.AssumeUnchanged {
+			continue
+		}
+		full := filepath.Join(srcRoot, filepath.FromSlash(path))
+		rel, err := filepath.Rel(srcRoot, full)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			continue
+		}
+		info, err := os.Lstat(full)
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		candidates = append(candidates, path)
+	}
+	sort.Strings(candidates)
+	attrs, err := repo.CheckAttrs(ctx, candidates)
+	if err != nil {
+		return nil, err
+	}
+	var rels []string
+	for _, path := range candidates {
+		skip := false
+		for _, name := range []string{"filter", "ident", "working-tree-encoding", "eol"} {
+			v := attrs[path][name]
+			if v != "" && v != "unspecified" {
+				skip = true
+				break
+			}
+		}
+		if !skip {
+			rels = append(rels, path)
+		}
+	}
+	return rels, nil
+}
+
 func Inspect(ctx context.Context, req Request) (Report, error) {
 	rep := Report{Strict: req.Strict}
 	if err := ctx.Err(); err != nil {
@@ -108,8 +167,13 @@ func Inspect(ctx context.Context, req Request) (Report, error) {
 	eng := engine.New()
 	rep.SourceCoW = eng.Probe(req.RepoRoot) == nil
 	rep.DestCoW = eng.Probe(dest) == nil
-	_, _, warnings, _ := Blocked(req.RepoRoot, nil)
-	rep.Warnings = warnings
+	rels, qerr := Qualified(ctx, repo, req.RepoRoot)
+	if qerr != nil {
+		rep.Warnings = append(rep.Warnings, fmt.Sprintf("cannot qualify tracked files: %v", qerr))
+		rels = nil
+	}
+	_, _, warnings, _ := Blocked(req.RepoRoot, rels)
+	rep.Warnings = append(rep.Warnings, warnings...)
 	return rep, nil
 }
 
