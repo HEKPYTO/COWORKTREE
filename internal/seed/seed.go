@@ -162,14 +162,37 @@ func freshCtx(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 }
 
+func acquireWorktreeLock(ctx context.Context, repo gitx.Repo) (func(), error) {
+	common, err := repo.CommonDir(ctx)
+	if err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(filepath.Join(common, "coworktree-worktree.lock"), os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return nil, err
+	}
+	if err := lockFileWait(f); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return func() {
+		_ = unlockFile(f)
+		_ = f.Close()
+	}, nil
+}
+
 func cleanup(ctx context.Context, srcRepo gitx.Repo, dstAbs string, createdBranches []string, removeDir bool) {
 	cctx, cancel := freshCtx(ctx)
 	defer cancel()
+	release, _ := acquireWorktreeLock(cctx, srcRepo)
 	_ = srcRepo.WorktreeUnlock(cctx, dstAbs)
 	_ = srcRepo.WorktreeRemove(cctx, dstAbs)
 	_ = srcRepo.WorktreePrune(cctx)
 	for _, branch := range createdBranches {
 		_ = srcRepo.BranchDelete(cctx, branch)
+	}
+	if release != nil {
+		release()
 	}
 	if removeDir {
 		_ = os.RemoveAll(dstAbs)
@@ -200,6 +223,69 @@ func newBranches(ctx context.Context, repo gitx.Repo, before map[string]bool, kn
 	return diffBranches(before, after, true)
 }
 
+func seedingMarkerPath(dstAbs string) string {
+	return dstAbs + ".coworktree-seeding"
+}
+
+func registeredWorktreeState(ctx context.Context, repo gitx.Repo, dstAbs string) (string, bool, bool) {
+	out, err := repo.Output(ctx, "worktree", "list", "--porcelain", "-z")
+	if err != nil {
+		return "", false, false
+	}
+	candidates := map[string]bool{
+		normalizedWorktreePath(dstAbs):                               true,
+		filepath.ToSlash(filepath.Clean(filepath.FromSlash(dstAbs))): true,
+	}
+	branch := ""
+	locked := false
+	matched := false
+	for _, line := range strings.FieldsFunc(string(out), func(r rune) bool { return r == 0 || r == '\n' }) {
+		if strings.HasPrefix(line, "worktree ") {
+			if matched {
+				return branch, locked, true
+			}
+			branch = ""
+			locked = false
+			matched = candidates[normalizedWorktreePath(strings.TrimPrefix(line, "worktree "))]
+			continue
+		}
+		if !matched {
+			continue
+		}
+		if strings.HasPrefix(line, "branch refs/heads/") {
+			branch = strings.TrimPrefix(line, "branch refs/heads/")
+		}
+		if line == "locked" || strings.HasPrefix(line, "locked ") {
+			locked = true
+		}
+	}
+	if matched {
+		return branch, locked, true
+	}
+	return "", false, false
+}
+
+func reclaimAbandonedSeed(ctx context.Context, repo gitx.Repo, dstAbs string) {
+	marker := seedingMarkerPath(dstAbs)
+	data, err := os.ReadFile(marker)
+	if err != nil {
+		return
+	}
+	release, _ := acquireWorktreeLock(ctx, repo)
+	branch, locked, registered := registeredWorktreeState(ctx, repo, dstAbs)
+	if release != nil {
+		release()
+	}
+	if registered && locked {
+		var created []string
+		if branch != "" && !strings.HasPrefix(string(data), "F") {
+			created = []string{branch}
+		}
+		cleanup(ctx, repo, dstAbs, created, true)
+	}
+	_ = os.Remove(marker)
+}
+
 func acquireDestinationLock(dstAbs string) (func(), error) {
 	if err := os.MkdirAll(filepath.Dir(dstAbs), 0o755); err != nil {
 		return nil, err
@@ -214,6 +300,7 @@ func acquireDestinationLock(dstAbs string) (func(), error) {
 		return nil, fmt.Errorf("destination %s is already being added: %w", dstAbs, err)
 	}
 	return func() {
+		_ = os.Remove(seedingMarkerPath(dstAbs))
 		_ = unlockFile(f)
 		_ = f.Close()
 	}, nil
@@ -280,6 +367,14 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 	}
 	defer unlockDst()
 	srcRepo := gitx.New(srcRoot)
+	reclaimAbandonedSeed(ctx, srcRepo, dstAbs)
+	markerMode := "N"
+	if req.BranchForce {
+		markerMode = "F"
+	}
+	if err := os.WriteFile(seedingMarkerPath(dstAbs), []byte(markerMode+"\n"), 0o644); err != nil {
+		return Result{Mode: engine.Refused}, err
+	}
 	strict := req.Strict
 	var strictVal bool
 	var strictErr error
@@ -343,10 +438,16 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 			dstPerm = info.Mode().Perm()
 		}
 	}
+	releaseRepo, lockErr := acquireWorktreeLock(ctx, srcRepo)
+	if lockErr != nil {
+		return Result{Mode: engine.Refused}, lockErr
+	}
 	addErr := worktreeAddFn(ctx, srcRepo, dstAbs, req.Commit,
 		req.Branch, req.BranchForce, req.Detach, req.Force)
+	releaseRepo()
 	if addErr != nil {
 		cctx, cancel := freshCtx(ctx)
+		releaseRepo, _ := acquireWorktreeLock(cctx, srcRepo)
 		if !dstExisted {
 			if _, serr := os.Lstat(dstAbs); serr == nil && isRegisteredWorktree(cctx, srcRepo, dstAbs) {
 				_ = srcRepo.WorktreeUnlock(cctx, dstAbs)
@@ -363,13 +464,20 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 			}
 		}
 		_ = srcRepo.WorktreePrune(cctx)
+		if releaseRepo != nil {
+			releaseRepo()
+		}
 		cancel()
 		return Result{Mode: engine.Refused}, addErr
 	}
 	dstRepo := gitx.New(dstAbs)
 	fatal := func(err error) (Result, error) {
 		cctx, cancel := freshCtx(ctx)
+		release, _ := acquireWorktreeLock(cctx, srcRepo)
 		created := newBranches(cctx, srcRepo, beforeBranches, branchesKnown)
+		if release != nil {
+			release()
+		}
 		cancel()
 		cleanup(ctx, srcRepo, dstAbs, created, true)
 		if dstEmptyDir {
@@ -459,7 +567,13 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 		return fatal(fmt.Errorf("post-checkout hook: %w", err))
 	}
 	uctx, ucancel := freshCtx(ctx)
+	releaseRepo, lockErr = acquireWorktreeLock(uctx, srcRepo)
+	if lockErr != nil {
+		ucancel()
+		return fatal(fmt.Errorf("worktree lock: %w", lockErr))
+	}
 	unlockErr := dstRepo.WorktreeUnlock(uctx, dstAbs)
+	releaseRepo()
 	ucancel()
 	if unlockErr != nil {
 		return fatal(fmt.Errorf("unlock: %w", unlockErr))

@@ -1,10 +1,46 @@
 package gitx
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 )
+
+func (r Repo) CommonDir(ctx context.Context) (string, error) {
+	if r.hasEnvOverride() {
+		out, err := r.Output(ctx, "rev-parse", "--git-common-dir")
+		if err != nil {
+			return "", err
+		}
+		p := strings.TrimSpace(string(out))
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(r.dir(), p)
+		}
+		return filepath.Clean(p), nil
+	}
+	root := r.dir()
+	if resolved, ok := FastToplevel(root); ok {
+		root = resolved
+	}
+	if isGitDir(root) {
+		return commonDirOf(root), nil
+	}
+	dotGit := filepath.Join(root, ".git")
+	info, err := os.Lstat(dotGit)
+	if err != nil {
+		return "", fmt.Errorf("git dir: %w", err)
+	}
+	if info.IsDir() {
+		return dotGit, nil
+	}
+	admin, ok := parseGitdirFile(dotGit)
+	if !ok {
+		return "", fmt.Errorf("git dir: parse %s", dotGit)
+	}
+	return commonDirOf(admin), nil
+}
 
 func FastToplevel(dir string) (string, bool) {
 	if hasGitDiscoveryEnv() {
