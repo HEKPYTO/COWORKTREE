@@ -3,6 +3,7 @@ package gitx
 import (
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -62,6 +63,13 @@ func (r Repo) PlainWorktreeList() (string, bool) {
 			return "", false
 		}
 		entries = append(entries, plainEntry{path: canonicalPath(dest), suffix: suffix})
+	}
+	linked := entries[1:]
+	sort.Slice(linked, func(i, j int) bool { return strings.Compare(linked[i].path, linked[j].path) == -1 })
+	for _, e := range linked {
+		if e.path == "" {
+			return "", false
+		}
 	}
 	maxPath := 0
 	for _, e := range entries {

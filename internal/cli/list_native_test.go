@@ -119,3 +119,23 @@ func TestNativeListSpacesSlashSymlinkParity(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeListPathOrderParity(t *testing.T) {
+	repo := makeRepo(t)
+	base := t.TempDir()
+	steps := []struct{ dir, branch string }{
+		{"wt-zeta", "zeta"},
+		{"wt-alpha", "alpha"},
+		{"wt middle", "middle"},
+	}
+	for _, s := range steps {
+		runGit(t, repo, "worktree", "add", "-q", "-b", s.branch, filepath.Join(base, s.dir))
+	}
+	want := runGit(t, repo, "worktree", "list")
+	if got := nativeList(t, repo); got != want {
+		t.Fatalf("path order parity\nours:\n%s\nnative:\n%s", got, want)
+	}
+	if got := nativeList(t, filepath.Join(base, "wt middle")); got != want {
+		t.Fatalf("path order from linked parity\nours:\n%s\nnative:\n%s", got, want)
+	}
+}
