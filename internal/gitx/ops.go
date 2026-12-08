@@ -104,7 +104,6 @@ func (r Repo) BranchDelete(ctx context.Context, branch string) error {
 	return r.Run(ctx, "branch", "-D", branch)
 }
 
-
 func (r Repo) HookPostCheckout(ctx context.Context, zeroOID, headOID string) error {
 	return r.Run(ctx, "hook", "run", "--ignore-missing", "post-checkout", "--", zeroOID, headOID, "1")
 }

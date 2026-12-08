@@ -96,7 +96,6 @@ func (r Repo) Run(ctx context.Context, args ...string) error {
 	return nil
 }
 
-
 func (r Repo) Output(ctx context.Context, args ...string) ([]byte, error) {
 	c := r.cmd(ctx, args...)
 	var stderr bytes.Buffer

@@ -11,7 +11,6 @@ import (
 	"time"
 )
 
-
 type compareRatios struct {
 	AddWall   *float64 `json:"add_wall"`
 	PeakRSS   *float64 `json:"peak_rss"`

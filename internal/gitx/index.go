@@ -164,7 +164,6 @@ func parseIndex(data []byte) ([]indexEntry, int, error) {
 	return entries, bodyEnd, nil
 }
 
-
 func patchParsedIndex(data []byte, entries []indexEntry, bodyEnd int, root string, qualified map[string]bool) ([]byte, error) {
 	out := make([]byte, len(data))
 	copy(out, data)
@@ -234,7 +233,6 @@ func patchEntryStat(out []byte, off int, root, name string) (bool, error) {
 	binary.BigEndian.PutUint32(out[off+36:off+40], uint32(st.size))
 	return true, nil
 }
-
 
 func (r Repo) PatchAndVerifyIndex(ctx context.Context, worktreeRoot string, qualified map[string]bool) ([]string, error) {
 	var format, path string
@@ -348,7 +346,6 @@ func blobMatches(path string, oid [20]byte) (bool, error) {
 	}
 	return bytes.Equal(h.Sum(nil), oid[:]), nil
 }
-
 
 func verifyParsed(ctx context.Context, worktreeRoot string, entries []indexEntry, qualified map[string]bool) ([]string, error) {
 	type hashTarget struct {
