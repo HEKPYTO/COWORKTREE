@@ -592,3 +592,117 @@ func TestVenvProjectRoot(t *testing.T) {
 		t.Fatalf("nearest project root = %q want %q", got, backend)
 	}
 }
+func TestPlaceDirCloneTwinMutationIsolation(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("hardlink checks require unix")
+	}
+	src := filepath.Join(t.TempDir(), "src")
+	dst := filepath.Join(t.TempDir(), "dst")
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	initRepo(t, src)
+	writeFile(t, filepath.Join(src, ".gitignore"), "payload/\n")
+	writeFile(t, filepath.Join(src, ".worktreeinclude"), "payload/\n")
+	writeFile(t, filepath.Join(src, "tracked.txt"), "tracked\n")
+	commitAll(t, src)
+	payloadDir := filepath.Join(src, "payload")
+	writeFile(t, filepath.Join(payloadDir, "a.bin"), "shared\n")
+	if err := os.Link(filepath.Join(payloadDir, "a.bin"), filepath.Join(payloadDir, "b.bin")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(payloadDir, "other.dat"), "other\n")
+	var log bytes.Buffer
+	if _, err := place(t, src, dst, false, &log); err != nil {
+		t.Fatal(err)
+	}
+	ai, err := os.Stat(filepath.Join(dst, "payload", "a.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bi, err := os.Stat(filepath.Join(dst, "payload", "b.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(ai, bi) {
+		t.Fatal("hardlink twin broken in destination")
+	}
+	if err := os.WriteFile(filepath.Join(dst, "payload", "a.bin"), []byte("changed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := readDest(t, filepath.Join(dst, "payload", "b.bin")); got != "changed\n" {
+		t.Fatalf("destination twin = %q want changed via linked a.bin", got)
+	}
+	if got := readDest(t, filepath.Join(src, "payload", "a.bin")); got != "shared\n" {
+		t.Fatalf("source mutated through destination: %q", got)
+	}
+}
+func TestPlaceUnselectedFileNotCloned(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "src")
+	dst := filepath.Join(t.TempDir(), "dst")
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	initRepo(t, src)
+	writeFile(t, filepath.Join(src, ".gitignore"), "payload/\n")
+	writeFile(t, filepath.Join(src, ".worktreeinclude"), "payload/selected.dat\n")
+	writeFile(t, filepath.Join(src, "tracked.txt"), "tracked\n")
+	commitAll(t, src)
+	writeFile(t, filepath.Join(src, "payload", "selected.dat"), "selected\n")
+	writeFile(t, filepath.Join(src, "payload", "extra.dat"), "extra\n")
+	var log bytes.Buffer
+	if _, err := place(t, src, dst, false, &log); err != nil {
+		t.Fatal(err)
+	}
+	if got := readDest(t, filepath.Join(dst, "payload", "selected.dat")); got != "selected\n" {
+		t.Fatalf("selected = %q", got)
+	}
+	assertAbsent(t, filepath.Join(dst, "payload", "extra.dat"))
+}
+
+func TestPlaceCrossTopHardlinkGroup(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("hardlink checks require unix")
+	}
+	src := filepath.Join(t.TempDir(), "src")
+	dst := filepath.Join(t.TempDir(), "dst")
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	initRepo(t, src)
+	writeFile(t, filepath.Join(src, ".gitignore"), "payloadA/\npayloadB/\n")
+	writeFile(t, filepath.Join(src, ".worktreeinclude"), "payloadA/\npayloadB/\n")
+	writeFile(t, filepath.Join(src, "tracked.txt"), "tracked\n")
+	commitAll(t, src)
+	writeFile(t, filepath.Join(src, "payloadA", "one.dat"), "shared\n")
+	if err := os.MkdirAll(filepath.Join(src, "payloadB"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(filepath.Join(src, "payloadA", "one.dat"), filepath.Join(src, "payloadB", "two.dat")); err != nil {
+		t.Fatal(err)
+	}
+	var log bytes.Buffer
+	if _, err := place(t, src, dst, false, &log); err != nil {
+		t.Fatal(err)
+	}
+	ai, err := os.Stat(filepath.Join(dst, "payloadA", "one.dat"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bi, err := os.Stat(filepath.Join(dst, "payloadB", "two.dat"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(ai, bi) {
+		t.Fatal("cross-top hardlink group not preserved")
+	}
+	if err := os.WriteFile(filepath.Join(dst, "payloadA", "one.dat"), []byte("changed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := readDest(t, filepath.Join(dst, "payloadB", "two.dat")); got != "changed\n" {
+		t.Fatalf("cross-top twin = %q", got)
+	}
+	if got := readDest(t, filepath.Join(src, "payloadA", "one.dat")); got != "shared\n" {
+		t.Fatalf("source mutated: %q", got)
+	}
+}

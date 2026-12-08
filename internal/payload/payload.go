@@ -2,6 +2,7 @@ package payload
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -162,6 +163,13 @@ func placeTop(ctx context.Context, eng engine.Engine, sourceRoot string, stagedT
 		fmt.Fprintf(log, "coworktree: payload: %s is a special file, skipping\n", top)
 		res.special++
 		return res, nil
+	}
+	fastRes, fastOK, fastErr := tryDirClone(ctx, eng, sourceRoot, stagedTop, top, rels, groups, groupModes)
+	if fastErr != nil {
+		return res, fastErr
+	}
+	if fastOK {
+		return fastRes, nil
 	}
 	if err := os.MkdirAll(stagedTop, 0o755); err != nil {
 		return res, err
@@ -439,4 +447,139 @@ func Place(ctx context.Context, repo gitx.Repo, opts Options) (Result, error) {
 		}
 	}
 	return res, nil
+}
+
+var errDirCloneDisqualified = errors.New("payload dir clone disqualified")
+
+func stagedJoin(stagedTop, top, rel string) string {
+	sub := rel[len(top)+1:]
+	return filepath.Join(stagedTop, filepath.FromSlash(sub))
+}
+
+func qualifyDirClone(ctx context.Context, eng engine.Engine, sourceRoot, top string, rels []string, groups map[string]string) (bool, int, int64, map[string][]string, error) {
+	expected := make(map[string]bool, len(rels))
+	for _, rel := range rels {
+		expected[rel] = true
+	}
+	seen := make(map[string]bool, len(rels))
+	dirs := map[string]bool{}
+	hard := map[string][]string{}
+	files := 0
+	var total int64
+	srcTop := filepath.Join(sourceRoot, filepath.FromSlash(top))
+	walkErr := filepath.WalkDir(srcTop, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return errDirCloneDisqualified
+		}
+		if cerr := ctx.Err(); cerr != nil {
+			return cerr
+		}
+		rel, rerr := filepath.Rel(sourceRoot, path)
+		if rerr != nil {
+			return errDirCloneDisqualified
+		}
+		slash := filepath.ToSlash(rel)
+		if d.IsDir() {
+			dirs[slash] = true
+			return nil
+		}
+		if !expected[slash] {
+			return errDirCloneDisqualified
+		}
+		info, ierr := d.Info()
+		if ierr != nil {
+			return errDirCloneDisqualified
+		}
+		seen[slash] = true
+		if info.Mode().IsRegular() {
+			files++
+			total += info.Size()
+			if id, links, ok := engine.HardlinkID(eng, path, info); ok {
+				if links > 1 {
+					if _, exists := groups[id]; exists {
+						return errDirCloneDisqualified
+					}
+					hard[id] = append(hard[id], slash)
+				}
+			}
+			return nil
+		}
+		if info.Mode()&fs.ModeSymlink != 0 {
+			return nil
+		}
+		return errDirCloneDisqualified
+	})
+	if walkErr != nil {
+		if errors.Is(walkErr, errDirCloneDisqualified) {
+			return false, 0, 0, nil, nil
+		}
+		return false, 0, 0, nil, walkErr
+	}
+	if len(seen) != len(expected) {
+		return false, 0, 0, nil, nil
+	}
+	parents := map[string]bool{top: true}
+	for rel := range seen {
+		dir := rel
+		for {
+			i := strings.LastIndex(dir, "/")
+			if i == -1 {
+				break
+			}
+			dir = dir[:i]
+			parents[dir] = true
+			if dir == top {
+				break
+			}
+		}
+	}
+	for dir := range dirs {
+		if !parents[dir] {
+			return false, 0, 0, nil, nil
+		}
+	}
+	return true, files, total, hard, nil
+}
+func tryDirClone(ctx context.Context, eng engine.Engine, sourceRoot, stagedTop, top string, rels []string, groups map[string]string, groupModes map[string]engine.Mode) (topResult, bool, error) {
+	res := topResult{mode: engine.Reflinked}
+	if !engine.SupportsDirClone(eng) {
+		return res, false, nil
+	}
+	qualified, files, total, hard, err := qualifyDirClone(ctx, eng, sourceRoot, top, rels, groups)
+	if err != nil {
+		return res, false, err
+	}
+	if !qualified {
+		return res, false, nil
+	}
+	srcTop := filepath.Join(sourceRoot, filepath.FromSlash(top))
+	mode, err := engine.CloneDirMode(eng, srcTop, stagedTop)
+	if err != nil {
+		_ = os.RemoveAll(stagedTop)
+		return res, false, nil
+	}
+	res.mode = mode
+	for _, members := range hard {
+		sort.Strings(members)
+		firstDst := stagedJoin(stagedTop, top, members[0])
+		for _, rel := range members[1:] {
+			dst := stagedJoin(stagedTop, top, rel)
+			if err := os.Remove(dst); err != nil {
+				_ = os.RemoveAll(stagedTop)
+				return res, false, nil
+			}
+			if err := os.Link(firstDst, dst); err != nil {
+				_ = os.RemoveAll(stagedTop)
+				return res, false, nil
+			}
+		}
+	}
+	for id, members := range hard {
+		sort.Strings(members)
+		groups[id] = stagedJoin(stagedTop, top, members[0])
+		groupModes[id] = mode
+	}
+	res.files = files
+	res.bytes = total
+	return res, true, nil
 }
