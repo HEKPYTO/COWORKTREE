@@ -322,15 +322,11 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 			beforeBranches[branch] = true
 		}
 	}
-	commit := req.Commit
-	if commit == "" {
-		commit = "HEAD"
-	}
 	dstExisted := false
 	if _, err := os.Stat(dstAbs); err == nil {
 		dstExisted = true
 	}
-	addErr := worktreeAddFn(ctx, srcRepo, dstAbs, commit,
+	addErr := worktreeAddFn(ctx, srcRepo, dstAbs, req.Commit,
 		req.Branch, req.BranchForce, req.Detach, req.Force)
 	if addErr != nil {
 		cctx, cancel := freshCtx(ctx)

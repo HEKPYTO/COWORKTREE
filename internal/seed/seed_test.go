@@ -215,6 +215,34 @@ func TestAddHookFailureWithoutBranchCleansPathBranch(t *testing.T) {
 	}
 }
 
+func TestAddWithoutBranchCreatesPathBranch(t *testing.T) {
+	repo := makeRepo(t)
+	dst := filepath.Join(t.TempDir(), "plainwt")
+	if _, err := Add(context.Background(), repo, Request{Path: dst}); err != nil {
+		t.Fatal(err)
+	}
+	head := strings.TrimSpace(runGit(t, dst, "symbolic-ref", "--short", "HEAD"))
+	if head != "plainwt" {
+		t.Fatalf("HEAD branch = %q want path branch plainwt", head)
+	}
+}
+
+func TestAddDetachWithoutBranchStaysDetached(t *testing.T) {
+	repo := makeRepo(t)
+	dst := filepath.Join(t.TempDir(), "detachwt")
+	if _, err := Add(context.Background(), repo, Request{Path: dst, Detach: true}); err != nil {
+		t.Fatal(err)
+	}
+	c := exec.Command("git", "-C", dst, "symbolic-ref", "--short", "HEAD")
+	if out, err := c.CombinedOutput(); err == nil {
+		t.Fatalf("detached HEAD must not resolve to a branch, got %q", out)
+	}
+	out := runGit(t, repo, "branch", "--list", "detachwt")
+	if strings.TrimSpace(out) != "" {
+		t.Fatalf("--detach created path branch: %q", out)
+	}
+}
+
 func TestCleanupWithCanceledContext(t *testing.T) {
 	repo := makeRepo(t)
 	dst := filepath.Join(t.TempDir(), "wt-cancel")
