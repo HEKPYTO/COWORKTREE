@@ -66,6 +66,8 @@ func main() {
 	out := flag.String("out", "", "results file path (default bench/results-DATE-OS.md)")
 	flag.IntVar(&cfg.Tracked, "tracked", cfg.Tracked, "tracked file count")
 	flag.IntVar(&cfg.Payload, "payload", cfg.Payload, "payload file count")
+	sota := flag.Bool("sota", false, "SOTA mode: ours-vs-oracle ratios, one-number stdout, detail to -json")
+	jsonOut := flag.String("json", "", "SOTA mode JSON detail path (default sota.json)")
 	flag.Int64Var(&cfg.TrackedBytes, "tracked-bytes", cfg.TrackedBytes, "bytes per tracked file")
 	flag.Int64Var(&cfg.PayloadBytes, "payload-bytes", cfg.PayloadBytes, "bytes per payload file")
 	flag.Int64Var(&cfg.SparseBytes, "sparse-bytes", cfg.SparseBytes, "sparse file size")
@@ -93,6 +95,13 @@ func main() {
 			fmt.Fprintln(os.Stderr, check.name)
 			os.Exit(2)
 		}
+	}
+	if *sota {
+		jp := *jsonOut
+		if jp == "" {
+			jp = "sota.json"
+		}
+		os.Exit(runSota(cfg, *runs, *warmup, *ours, *oracle, jp))
 	}
 	tmpRoot, err := os.MkdirTemp("", "coworktree-bench-*")
 	if err != nil {
