@@ -162,3 +162,29 @@ func TestRunListParityAndExitCode(t *testing.T) {
 		t.Fatal("bogus flag must preserve nonzero exit")
 	}
 }
+
+func TestRunAddFromNestedSubdir(t *testing.T) {
+	repo := makeRepo(t)
+	deep := filepath.Join(repo, "sub", "deep")
+	if err := os.MkdirAll(deep, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	chdir(t, deep)
+	var stdout, stderr bytes.Buffer
+	code := Run(context.Background(), []string{"add", "-b", "nestedcli", "../wt2"}, strings.NewReader(""), &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("code = %d stderr=%q stdout=%q", code, stderr.String(), stdout.String())
+	}
+	dst := filepath.Join(repo, "sub", "wt2")
+	data, err := os.ReadFile(filepath.Join(dst, "f.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "hello\n" {
+		t.Fatalf("f.txt = %q", data)
+	}
+	status := runGit(t, dst, "status", "--porcelain")
+	if strings.TrimSpace(status) != "" {
+		t.Fatalf("status not clean: %q", status)
+	}
+}
