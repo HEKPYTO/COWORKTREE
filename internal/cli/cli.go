@@ -9,8 +9,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"coworktree/internal/gitx"
+	"coworktree/internal/hook"
+	"coworktree/internal/lifecycle"
 	"coworktree/internal/policy"
 	"coworktree/internal/seed"
 )
@@ -78,8 +81,21 @@ func passthroughDecision(args []string, indexSet, gitOK, sparse bool) bool {
 	return false
 }
 
+func isListSizes(args []string) bool {
+	return len(args) == 2 && args[0] == "list" && args[1] == "--sizes"
+}
+
 func NeedsPassthrough(ctx context.Context, args []string) bool {
 	if len(args) != 0 && args[0] == "doctor" {
+		return false
+	}
+	if len(args) != 0 && args[0] == "claude-worktree-create" {
+		return false
+	}
+	if isListSizes(args) {
+		return false
+	}
+	if lifecycle.HasPruneExtension(args) {
 		return false
 	}
 	if len(args) == 0 || args[0] != "add" {
@@ -125,6 +141,19 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	if len(args) != 0 && args[0] == "doctor" {
 		return runDoctor(ctx, args, stdout, stderr)
 	}
+	if len(args) != 0 && args[0] == "claude-worktree-create" {
+		if len(args) != 1 {
+			fmt.Fprintln(stderr, "usage: git coworktree claude-worktree-create")
+			return 2
+		}
+		return hook.Run(ctx, stdin, stdout, stderr)
+	}
+	if isListSizes(args) {
+		return runListSizes(ctx, stdout, stderr)
+	}
+	if lifecycle.HasPruneExtension(args) {
+		return runPruneDryRun(ctx, args[1:], stdout, stderr)
+	}
 	if NeedsPassthrough(ctx, args) {
 		return runGitWorktree(ctx, args, stdin, stdout, stderr, os.Environ())
 	}
@@ -147,6 +176,35 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		used = res.DiskBefore - res.DiskAfter
 	}
 	fmt.Fprintf(stdout, "(%s) files=%d payload_files=%d apparent=%dB payload_apparent=%dB disk=%dB\n", res.Mode.String(), res.Files, res.PayloadFiles, res.Apparent, res.PayloadApparent, used)
+	return 0
+}
+
+func runPruneDryRun(ctx context.Context, args []string, stdout io.Writer, stderr io.Writer) int {
+	opts, _, err := lifecycle.ParsePruneArgs(args)
+	if err != nil {
+		fmt.Fprintf(stderr, "coworktree: prune: %v\n", err)
+		return 2
+	}
+	if !opts.DryRun {
+		fmt.Fprintln(stderr, "coworktree: prune extensions require --dry-run; nothing removed")
+		return 2
+	}
+	verdicts, err := lifecycle.EvaluatePrune(ctx, ".", opts, time.Now())
+	if err != nil {
+		fmt.Fprintf(stderr, "coworktree: prune: %v\n", err)
+		return 1
+	}
+	fmt.Fprint(stdout, lifecycle.FormatPrune(verdicts))
+	return 0
+}
+
+func runListSizes(ctx context.Context, stdout io.Writer, stderr io.Writer) int {
+	rows, err := lifecycle.List(ctx, ".")
+	if err != nil {
+		fmt.Fprintf(stderr, "coworktree: list --sizes: %v\n", err)
+		return 1
+	}
+	fmt.Fprint(stdout, lifecycle.Format(rows))
 	return 0
 }
 
