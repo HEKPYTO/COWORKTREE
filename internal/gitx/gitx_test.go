@@ -188,3 +188,33 @@ func TestConfigBool(t *testing.T) {
 		t.Fatalf("true strict = %v err %v", got, err)
 	}
 }
+
+func TestWorktreeAddDashPath(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	ctx := context.Background()
+	dir := t.TempDir()
+	runGit(t, dir, "init", "-q")
+	runGit(t, dir, "config", "user.email", "test@example.invalid")
+	runGit(t, dir, "config", "user.name", "Test")
+	if err := os.WriteFile(filepath.Join(dir, "tracked.txt"), []byte("tracked\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, dir, "add", "-A")
+	runGit(t, dir, "commit", "-q", "-m", "init")
+	repo := New(dir)
+	if err := repo.WorktreeAddNoCheckoutLocked(ctx, "-dashwt", "HEAD", "", false, true, false); err != nil {
+		t.Fatalf("dash path add must succeed: %v", err)
+	}
+	dst := filepath.Join(dir, "-dashwt")
+	if _, err := os.Stat(filepath.Join(dst, ".git")); err != nil {
+		t.Fatalf("dash worktree missing: %v", err)
+	}
+	if err := repo.WorktreeUnlock(ctx, dst); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.WorktreeRemove(ctx, dst); err != nil {
+		t.Fatal(err)
+	}
+}
