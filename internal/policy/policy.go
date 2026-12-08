@@ -29,7 +29,7 @@ type Report struct {
 	Warnings   []string
 }
 
-func Blocked(repoRoot string) (map[string]bool, map[string]bool, []string, error) {
+func Blocked(repoRoot string, qualified []string) (map[string]bool, map[string]bool, []string, error) {
 	files := map[string]bool{}
 	dirs := map[string]bool{}
 	var warnings []string
@@ -37,48 +37,54 @@ func Blocked(repoRoot string) (map[string]bool, map[string]bool, []string, error
 	if err != nil {
 		return files, dirs, warnings, err
 	}
-	if rootInfo.IsDir() && rootInfo.Mode().Perm()&0o200 == 0 {
-		dirs["."] = true
-		warnings = append(warnings, "source directory not owner-writable: .")
-	}
-	walkErr := filepath.WalkDir(repoRoot, func(path string, d fs.DirEntry, err error) error {
-		rel, relErr := filepath.Rel(repoRoot, path)
-		slash := path
-		if relErr == nil {
-			slash = filepath.ToSlash(rel)
-		}
-		if err != nil {
-			warnings = append(warnings, fmt.Sprintf("cannot inspect source path: %s", slash))
-			if d != nil && d.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if rel == ".git" && d.IsDir() {
-			return filepath.SkipDir
-		}
-		info, err := os.Lstat(path)
-		if err != nil {
-			warnings = append(warnings, fmt.Sprintf("cannot inspect source path: %s", slash))
-			return nil
-		}
-		if hasImmutableFlags(info) {
-			warnings = append(warnings, fmt.Sprintf("source path is immutable: %s", slash))
-			if info.IsDir() {
-				dirs[slash] = true
-			} else {
-				files[slash] = true
-			}
+	checkDir := func(rel string, info fs.FileInfo) {
+		immutable := hasImmutableFlags(info)
+		if immutable {
+			warnings = append(warnings, fmt.Sprintf("source path is immutable: %s", rel))
+			dirs[rel] = true
 		}
 		if info.IsDir() && info.Mode().Perm()&0o200 == 0 {
-			if !dirs[slash] {
-				warnings = append(warnings, fmt.Sprintf("source directory not owner-writable: %s", slash))
+			if !immutable {
+				warnings = append(warnings, fmt.Sprintf("source directory not owner-writable: %s", rel))
 			}
-			dirs[slash] = true
+			dirs[rel] = true
 		}
-		return nil
-	})
-	return files, dirs, warnings, walkErr
+	}
+	checkDir(".", rootInfo)
+	checked := map[string]bool{".": true}
+	for _, rel := range qualified {
+		parts := strings.Split(rel, "/")
+		for i := range parts {
+			if i == 0 {
+				continue
+			}
+			dirRel := strings.Join(parts[:i], "/")
+			if checked[dirRel] {
+				continue
+			}
+			checked[dirRel] = true
+			info, err := os.Lstat(filepath.Join(repoRoot, filepath.FromSlash(dirRel)))
+			if err != nil {
+				warnings = append(warnings, fmt.Sprintf("cannot inspect source path: %s", dirRel))
+				continue
+			}
+			checkDir(dirRel, info)
+		}
+		info, err := os.Lstat(filepath.Join(repoRoot, filepath.FromSlash(rel)))
+		if err != nil {
+			warnings = append(warnings, fmt.Sprintf("cannot inspect source path: %s", rel))
+			continue
+		}
+		if hasImmutableFlags(info) {
+			warnings = append(warnings, fmt.Sprintf("source path is immutable: %s", rel))
+			if info.IsDir() {
+				dirs[rel] = true
+			} else {
+				files[rel] = true
+			}
+		}
+	}
+	return files, dirs, warnings, nil
 }
 
 func Inspect(ctx context.Context, req Request) (Report, error) {
@@ -102,16 +108,16 @@ func Inspect(ctx context.Context, req Request) (Report, error) {
 	eng := engine.New()
 	rep.SourceCoW = eng.Probe(req.RepoRoot) == nil
 	rep.DestCoW = eng.Probe(dest) == nil
-	_, _, warnings, _ := Blocked(req.RepoRoot)
+	_, _, warnings, _ := Blocked(req.RepoRoot, nil)
 	rep.Warnings = warnings
 	return rep, nil
 }
 
-func Preflight(ctx context.Context, repoRoot string, strict bool) ([]string, error) {
+func Preflight(ctx context.Context, repoRoot string, qualified []string, strict bool) ([]string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	_, _, warnings, err := Blocked(repoRoot)
+	_, _, warnings, err := Blocked(repoRoot, qualified)
 	if err != nil {
 		return warnings, err
 	}

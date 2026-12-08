@@ -558,3 +558,28 @@ func TestAddDoesNotWriteThroughDestinationSymlink(t *testing.T) {
 		t.Fatal("strict payload escaped through destination symlink")
 	}
 }
+
+func TestAddStrictIgnoresImmutableIgnoredFile(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("immutable flags are darwin only")
+	}
+	repo := makePayloadRepo(t)
+	target := filepath.Join(repo, "cache.bin.log")
+	writeFile(t, target, "ignored\n")
+	if out, err := exec.Command("chflags", "uchg", target).CombinedOutput(); err != nil {
+		t.Skipf("chflags uchg unsupported: %v %s", err, out)
+	}
+	t.Cleanup(func() { _ = exec.Command("chflags", "nouchg", target).Run() })
+	dst := filepath.Join(t.TempDir(), "wt")
+	var log bytes.Buffer
+	if _, err := Add(context.Background(), repo, Request{Path: dst, Branch: "ignbr", Strict: true, Log: &log}); err != nil {
+		t.Fatalf("strict add must ignore unqualified immutable file: %v log=%q", err, log.String())
+	}
+	data, err := os.ReadFile(filepath.Join(dst, "tracked.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "tracked\n" {
+		t.Fatalf("tracked = %q", data)
+	}
+}
