@@ -2,6 +2,7 @@
 
 [![Go](https://img.shields.io/badge/go-1.27-blue)](https://go.dev)
 [![CI](https://img.shields.io/github/actions/workflow/status/HEKPYTO/GIT-COWORKTREE/ci.yml)](https://github.com/HEKPYTO/GIT-COWORKTREE/actions/workflows/ci.yml)
+[![Version](https://img.shields.io/github/v/tag/HEKPYTO/GIT-COWORKTREE?label=version)](https://github.com/HEKPYTO/GIT-COWORKTREE/tags)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
 `git-coworktree` creates `git worktree` checkouts by copy-on-write

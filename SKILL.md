@@ -169,21 +169,78 @@ Delete the branch yourself after removing the worktree.
 
 ## Install
 
-Build from the repository and put the binary on `PATH`:
+Prebuilt release assets are published for macOS, Linux, and Windows
+on amd64 and arm64. Fetch the latest published release with the GitHub
+CLI, verify its checksum, and install the binary on `PATH`.
+
+macOS and Linux:
+
+```sh
+repo=HEKPYTO/GIT-COWORKTREE
+tag=$(gh release view --repo "$repo" --json tagName --jq .tagName) || {
+  echo "no published release; use the source build below" >&2
+  exit 1
+}
+ver=${tag#v}
+case "$(uname -s)" in
+  Darwin) os=darwin ;;
+  Linux) os=linux ;;
+  *) echo "unsupported OS" >&2; exit 1 ;;
+esac
+case "$(uname -m)" in
+  x86_64|amd64) arch=amd64 ;;
+  arm64|aarch64) arch=arm64 ;;
+  *) echo "unsupported architecture" >&2; exit 1 ;;
+esac
+asset="git-coworktree_${ver}_${os}_${arch}.tar.gz"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+gh release download "$tag" --repo "$repo" --dir "$tmp" \
+  --pattern "$asset" --pattern "*_checksums.txt"
+line=$(sed -n "\|  ${asset}$|p" "$tmp"/*_checksums.txt)
+[ -n "$line" ] || { echo "checksum entry missing" >&2; exit 1; }
+printf '%s\n' "$line" | (cd "$tmp" && shasum -a 256 -c -)
+tar -xzf "$tmp/$asset" -C "$tmp"
+install -m 0755 "$tmp/git-coworktree_${ver}_${os}_${arch}/git-coworktree" \
+  "$HOME/.local/bin/git-coworktree"
+git coworktree version
+```
+
+Windows PowerShell:
+
+```powershell
+$repo = "HEKPYTO/GIT-COWORKTREE"
+$tag = gh release view --repo $repo --json tagName --jq .tagName
+$ver = $tag.TrimStart("v")
+$arch = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "arm64" } else { "amd64" }
+$asset = "git-coworktree_${ver}_windows_${arch}.zip"
+$tmp = Join-Path $env:TEMP "git-coworktree-$ver"
+New-Item -ItemType Directory -Force $tmp | Out-Null
+gh release download $tag --repo $repo --dir $tmp --pattern $asset --pattern "*_checksums.txt"
+$line = Get-Content (Join-Path $tmp "git-coworktree_${ver}_checksums.txt") |
+  Where-Object { $_ -match "  $asset$" }
+$expected = ($line -split "\s+")[0]
+(Get-FileHash (Join-Path $tmp $asset) -Algorithm SHA256).Hash.ToLower() -eq $expected.ToLower() |
+  ForEach-Object { if (-not $_) { throw "checksum mismatch" } }
+Expand-Archive (Join-Path $tmp $asset) -DestinationPath $tmp -Force
+New-Item -ItemType Directory -Force (Join-Path $env:USERPROFILE ".local\bin") | Out-Null
+Copy-Item (Join-Path $tmp "git-coworktree_${ver}_windows_${arch}\git-coworktree.exe") `
+  (Join-Path $env:USERPROFILE ".local\bin\git-coworktree.exe") -Force
+git coworktree version
+```
+
+If no release is published, build from source and put the binary on
+`PATH`:
 
 ```sh
 go build -o git-coworktree ./cmd/git-coworktree
-export PATH="$PWD:$PATH"
-git coworktree list
+mkdir -p ~/.local/bin
+install -m 0755 git-coworktree ~/.local/bin/git-coworktree
+git coworktree version
 ```
 
-On Windows the binary is `git-coworktree.exe`; add its directory to
-`PATH`. Requirements: Git 2.36 or newer, a clean source tree, and
-macOS, Linux, or Windows. Go 1.27 is required only to build from
-source. Or install the prebuilt v0.1.0 asset for your platform
-(`git-coworktree_0.1.0_darwin_arm64.tar.gz`,
-`git-coworktree_0.1.0_linux_amd64.tar.gz`, or
-`git-coworktree_0.1.0_windows_amd64.zip`), verify it against
-`git-coworktree_0.1.0_checksums.txt`, and put the binary on `PATH`.
+Prebuilt installation uses the GitHub CLI (`gh`). Requirements:
+Git 2.36 or newer, a clean source tree, and macOS, Linux, or Windows.
+Go 1.27 is required only for the source build.
 Unsupported destinations refuse in strict mode and fall back to a
 labelled full copy otherwise; run `git coworktree doctor` to check.
