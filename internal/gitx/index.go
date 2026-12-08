@@ -21,6 +21,7 @@ import (
 var errIndexUnsupported = errors.New("index stat patch unsupported")
 
 var errIndexCorrupt = errors.New("index stat patch corrupt index")
+var indexLstat = os.Lstat
 
 type patchStat struct {
 	ctimeSec  uint32
@@ -164,64 +165,159 @@ func parseIndex(data []byte) ([]indexEntry, int, error) {
 	return entries, bodyEnd, nil
 }
 
-func patchParsedIndex(data []byte, entries []indexEntry, bodyEnd int, root string, qualified map[string]bool) ([]byte, error) {
-	out := make([]byte, len(data))
-	copy(out, data)
-	patched := 0
-	for _, e := range entries {
-		if (e.flags>>12)&3 == 0 {
-			if patchWanted(e.path, qualified) {
-				n, perr := patchEntryStat(out, e.off, root, e.path)
-				if perr != nil {
-					return nil, perr
-				}
-				if n {
-					patched++
-				}
-			}
+type verifyResult struct {
+	targets []string
+	bad     []bool
+	errs    []error
+}
+
+func (v verifyResult) finish() ([]string, error) {
+	for _, err := range v.errs {
+		if err != nil {
+			return nil, err
 		}
 	}
-	if patched == 0 {
-		if len(qualified) != 0 {
-			return nil, fmt.Errorf("%w: no entries patched", errIndexUnsupported)
+	var mismatched []string
+	for i, bad := range v.bad {
+		if bad {
+			mismatched = append(mismatched, v.targets[i])
 		}
+	}
+	sort.Strings(mismatched)
+	return mismatched, nil
+}
+
+func patchAndVerifyParsed(ctx context.Context, data []byte, entries []indexEntry, bodyEnd int, root string, qualified map[string]bool) ([]byte, verifyResult, error) {
+	out := make([]byte, len(data))
+	copy(out, data)
+	type target struct {
+		entry indexEntry
+		full  string
+	}
+	var targets []target
+	for _, e := range entries {
+		if (e.flags>>12)&3 != 0 {
+			continue
+		}
+		if !patchWanted(e.path, qualified) {
+			continue
+		}
+		targets = append(targets, target{entry: e, full: filepath.Join(root, filepath.FromSlash(e.path))})
+	}
+	result := verifyResult{
+		targets: make([]string, len(targets)),
+		bad:     make([]bool, len(targets)),
+		errs:    make([]error, len(targets)),
+	}
+	patchErrs := make([]error, len(targets))
+	var patched atomic.Int64
+	if len(targets) != 0 {
+		workers := runtime.NumCPU()
+		if workers > 4 {
+			workers = 4
+		}
+		if workers > len(targets) {
+			workers = len(targets)
+		}
+		var next atomic.Int64
+		var wg sync.WaitGroup
+		for range workers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for {
+					i := next.Add(1) - 1
+					if i >= int64(len(targets)) {
+						return
+					}
+					idx := int(i)
+					e := targets[idx].entry
+					result.targets[idx] = e.path
+					if err := validatePatchPath(e.path); err != nil {
+						patchErrs[idx] = err
+						result.bad[idx] = true
+						continue
+					}
+					info, err := indexLstat(targets[idx].full)
+					if err != nil {
+						if os.IsNotExist(err) {
+							result.bad[idx] = true
+							continue
+						}
+						patchErrs[idx] = err
+						result.bad[idx] = true
+						continue
+					}
+					if !info.Mode().IsRegular() {
+						result.bad[idx] = true
+						continue
+					}
+					st, err := patchStatFor(info, e.path)
+					if err != nil {
+						patchErrs[idx] = err
+						result.bad[idx] = true
+						continue
+					}
+					writePatchStat(out, e.off, st)
+					patched.Add(1)
+					if cerr := ctx.Err(); cerr != nil {
+						result.errs[idx] = cerr
+						result.bad[idx] = true
+						continue
+					}
+					match, herr := blobMatchesOpen(targets[idx].full, e.oid)
+					if herr != nil {
+						result.errs[idx] = herr
+					}
+					result.bad[idx] = !match
+				}
+			}()
+		}
+		wg.Wait()
+	}
+	for _, err := range patchErrs {
+		if err != nil {
+			return nil, verifyResult{}, err
+		}
+	}
+	if patched.Load() == 0 && len(qualified) != 0 {
+		return nil, verifyResult{}, fmt.Errorf("%w: no entries patched", errIndexUnsupported)
 	}
 	sum := sha1.Sum(out[:bodyEnd])
 	copy(out[bodyEnd:], sum[:])
-	return out, nil
+	return out, result, nil
 }
-func patchEntryStat(out []byte, off int, root, name string) (bool, error) {
+
+func validatePatchPath(name string) error {
 	if name == "" {
-		return false, fmt.Errorf("%w: empty path", errIndexCorrupt)
+		return fmt.Errorf("%w: empty path", errIndexCorrupt)
 	}
 	if strings.HasPrefix(name, "/") {
-		return false, fmt.Errorf("%w: absolute path %q", errIndexCorrupt, name)
+		return fmt.Errorf("%w: absolute path %q", errIndexCorrupt, name)
 	}
 	for _, part := range strings.Split(name, "/") {
 		if part == "" {
-			return false, fmt.Errorf("%w: empty component in %q", errIndexCorrupt, name)
+			return fmt.Errorf("%w: empty component in %q", errIndexCorrupt, name)
 		}
 		if part == ".." {
-			return false, fmt.Errorf("%w: dotdot in %q", errIndexCorrupt, name)
+			return fmt.Errorf("%w: dotdot in %q", errIndexCorrupt, name)
 		}
 	}
-	info, err := os.Lstat(filepath.Join(root, filepath.FromSlash(name)))
-	if err != nil {
-		if os.IsNotExist(err) {
-			return false, nil
-		}
-		return false, err
-	}
-	if !info.Mode().IsRegular() {
-		return false, nil
-	}
+	return nil
+}
+
+func patchStatFor(info os.FileInfo, name string) (patchStat, error) {
 	st, err := statForPatch(info)
 	if err != nil {
-		return false, err
+		return patchStat{}, err
 	}
 	if st.size > 0xFFFFFFFF {
-		return false, fmt.Errorf("%w: size overflow for %q", errIndexUnsupported, name)
+		return patchStat{}, fmt.Errorf("%w: size overflow for %q", errIndexUnsupported, name)
 	}
+	return st, nil
+}
+
+func writePatchStat(out []byte, off int, st patchStat) {
 	binary.BigEndian.PutUint32(out[off:off+4], st.ctimeSec)
 	binary.BigEndian.PutUint32(out[off+4:off+8], st.ctimeNsec)
 	binary.BigEndian.PutUint32(out[off+8:off+12], st.mtimeSec)
@@ -231,7 +327,6 @@ func patchEntryStat(out []byte, off int, root, name string) (bool, error) {
 	binary.BigEndian.PutUint32(out[off+28:off+32], st.uid)
 	binary.BigEndian.PutUint32(out[off+32:off+36], st.gid)
 	binary.BigEndian.PutUint32(out[off+36:off+40], uint32(st.size))
-	return true, nil
 }
 
 func (r Repo) PatchAndVerifyIndex(ctx context.Context, worktreeRoot string, qualified map[string]bool) ([]string, error) {
@@ -288,7 +383,7 @@ func (r Repo) patchAndVerifyIndex(ctx context.Context, worktreeRoot string, qual
 	if err != nil {
 		return nil, nil, err
 	}
-	out, err := patchParsedIndex(data, entries, bodyEnd, worktreeRoot, qualified)
+	out, result, err := patchAndVerifyParsed(ctx, data, entries, bodyEnd, worktreeRoot, qualified)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -300,7 +395,7 @@ func (r Repo) patchAndVerifyIndex(ctx context.Context, worktreeRoot string, qual
 		return nil, nil, err
 	}
 	flush := func() error { return syncIndexFile(path) }
-	mm, err := verifyParsed(ctx, worktreeRoot, entries, qualified)
+	mm, err := result.finish()
 	if err != nil {
 		return nil, flush, err
 	}
@@ -345,25 +440,21 @@ func syncIndexFile(path string) error {
 	defer f.Close()
 	return f.Sync()
 }
-func blobMatches(path string, oid [20]byte) (bool, error) {
-	info, err := os.Lstat(path)
+func blobMatchesOpen(path string, oid [20]byte) (bool, error) {
+	f, err := os.Open(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return false, nil
 		}
 		return false, err
 	}
-	if !info.Mode().IsRegular() {
-		return false, nil
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return false, err
-	}
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil {
 		return false, err
+	}
+	if !st.Mode().IsRegular() {
+		return false, nil
 	}
 	h := sha1.New()
 	if _, err := fmt.Fprintf(h, "blob %d\x00", st.Size()); err != nil {
@@ -373,73 +464,4 @@ func blobMatches(path string, oid [20]byte) (bool, error) {
 		return false, err
 	}
 	return bytes.Equal(h.Sum(nil), oid[:]), nil
-}
-
-func verifyParsed(ctx context.Context, worktreeRoot string, entries []indexEntry, qualified map[string]bool) ([]string, error) {
-	type hashTarget struct {
-		path string
-		oid  [20]byte
-		full string
-	}
-	var targets []hashTarget
-	for _, e := range entries {
-		if (e.flags>>12)&3 != 0 {
-			continue
-		}
-		if !patchWanted(e.path, qualified) {
-			continue
-		}
-		targets = append(targets, hashTarget{path: e.path, oid: e.oid, full: filepath.Join(worktreeRoot, filepath.FromSlash(e.path))})
-	}
-	if len(targets) == 0 {
-		return nil, nil
-	}
-	bad := make([]bool, len(targets))
-	errs := make([]error, len(targets))
-	workers := runtime.NumCPU()
-	if workers > 4 {
-		workers = 4
-	}
-	if workers > len(targets) {
-		workers = len(targets)
-	}
-	var next atomic.Int64
-	var wg sync.WaitGroup
-	for range workers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for {
-				i := next.Add(1) - 1
-				if i >= int64(len(targets)) {
-					return
-				}
-				idx := int(i)
-				if cerr := ctx.Err(); cerr != nil {
-					errs[idx] = cerr
-					bad[idx] = true
-					continue
-				}
-				match, herr := blobMatches(targets[idx].full, targets[idx].oid)
-				if herr != nil {
-					errs[idx] = herr
-				}
-				bad[idx] = !match
-			}
-		}()
-	}
-	wg.Wait()
-	for i := range targets {
-		if errs[i] != nil {
-			return nil, errs[i]
-		}
-	}
-	var mismatched []string
-	for i := range targets {
-		if bad[i] {
-			mismatched = append(mismatched, targets[i].path)
-		}
-	}
-	sort.Strings(mismatched)
-	return mismatched, nil
 }
