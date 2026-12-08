@@ -23,6 +23,42 @@ func run(t *testing.T, dir, name string, args ...string) string {
 	}
 	return string(out)
 }
+func buildBinLdflags(t *testing.T, ldflags string) string {
+	t.Helper()
+	binName := "git-coworktree"
+	if runtime.GOOS == "windows" {
+		binName += ".exe"
+	}
+	bin := filepath.Join(t.TempDir(), binName)
+	args := []string{"build", "-o", bin}
+	if ldflags != "" {
+		args = append(args, "-ldflags", ldflags)
+	}
+	args = append(args, ".")
+	build := exec.Command("go", args...)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("go build: %v\n%s", err, out)
+	}
+	return bin
+}
+func TestVersionSourceBuild(t *testing.T) {
+	bin := buildBin(t)
+	out := run(t, ".", bin, "version")
+	if got := strings.TrimSpace(out); got != "git-coworktree dev (dev)" {
+		t.Fatalf("version output = %q, want %q", got, "git-coworktree dev (dev)")
+	}
+}
+func TestVersionInjectedOutput(t *testing.T) {
+	bin := buildBinLdflags(t, "-X main.version=0.1.0 -X main.commit=abc1234")
+	out := run(t, ".", bin, "version")
+	fields := strings.Fields(strings.TrimSpace(out))
+	if len(fields) != 3 {
+		t.Fatalf("version output = %q, want 3 fields", out)
+	}
+	if fields[0] != "git-coworktree" || fields[1] != "0.1.0" || strings.Trim(fields[2], "()") != "abc1234" {
+		t.Fatalf("version output = %q, want git-coworktree 0.1.0 (abc1234)", out)
+	}
+}
 func buildBin(t *testing.T) string {
 	t.Helper()
 	binName := "git-coworktree"
