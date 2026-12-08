@@ -1,0 +1,55 @@
+name: Release verify
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to verify
+        required: true
+        type: string
+        default: v0.1.0
+permissions:
+  contents: read
+jobs:
+  verify:
+    name: ${{ matrix.slug }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15-intel
+            target: darwin/amd64
+            slug: macos-15-intel-darwin-amd64
+          - os: macos-15
+            target: darwin/arm64
+            slug: macos-15-darwin-arm64
+          - os: ubuntu-24.04
+            target: linux/amd64
+            slug: ubuntu-24-04-linux-amd64
+          - os: ubuntu-24.04-arm
+            target: linux/arm64
+            slug: ubuntu-24-04-arm-linux-arm64
+          - os: windows-2022
+            target: windows/amd64
+            slug: windows-2022-windows-amd64
+          - os: windows-11-arm
+            target: windows/arm64
+            slug: windows-11-arm-windows-arm64
+    env:
+      TAG: ${{ inputs.tag }}
+      TARGET: ${{ matrix.target }}
+      OUT_DIR: release-verify/${{ matrix.slug }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Verify release assets
+        shell: bash
+        run: .github/scripts/release-verify.sh "$TAG" "$OUT_DIR" "$TARGET"
+      - name: Upload verification artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-verify-${{ matrix.slug }}
+          path: ${{ env.OUT_DIR }}
+          if-no-files-found: error

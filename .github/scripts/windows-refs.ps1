@@ -182,6 +182,34 @@ if ($smokeExit -ne 0) {
   Detach-Vhd
   Fail "smoke on ReFS failed exit=$smokeExit"
 }
-Log "PASS refs: reflink seed on ReFS volume letter=$letter method=$method clean status list identical remove ok"
+$soakNote = 'no soak requested'
+if ($env:REFS_SOAK -eq '1') {
+  $soakTmp = ($letter + ':\soak-tmp')
+  New-Item -ItemType Directory -Force -Path $soakTmp | Out-Null
+  $soakVol = Get-Volume -DriveLetter $letter -ErrorAction SilentlyContinue
+  if (-not $soakVol -or $soakVol.FileSystemType -ne 'ReFS') {
+    Detach-Vhd
+    Fail "soak temp volume is not ReFS"
+  }
+  Log ("running gated seed soak on ReFS volume letter=" + $letter + " fstype=" + $soakVol.FileSystemType + " tmp=" + $soakTmp)
+  $oldTmp = $env:TMP
+  $oldTemp = $env:TEMP
+  $oldSoak = $env:COWORKTREE_SOAK
+  $env:TMP = $soakTmp
+  $env:TEMP = $soakTmp
+  $env:TMPDIR = $soakTmp
+  $env:COWORKTREE_SOAK = '1'
+  & go test ./internal/seed -run TestSoak -count=1 -v 2>&1 | Tee-Object -FilePath $result -Append
+  $soakExit = $LASTEXITCODE
+  $env:TMP = $oldTmp
+  $env:TEMP = $oldTemp
+  $env:COWORKTREE_SOAK = $oldSoak
+  if ($soakExit -ne 0) {
+    Detach-Vhd
+    Fail "seed soak on ReFS failed exit=$soakExit"
+  }
+  $soakNote = "gated seed soak passed on ReFS volume letter=$letter"
+}
+Log "PASS refs: reflink seed on ReFS volume letter=$letter method=$method clean status list identical remove ok; $soakNote"
 Detach-Vhd
 exit 0
