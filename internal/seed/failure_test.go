@@ -356,7 +356,7 @@ func TestConcurrentAddsSamePathOneWinner(t *testing.T) {
 	}
 }
 
-func TestAddSourceMutationDuringQualificationNotTorn(t *testing.T) {
+func TestAddSourceMutationAfterQualificationNotTorn(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fast index unsupported on windows")
 	}
@@ -367,7 +367,7 @@ func TestAddSourceMutationDuringQualificationNotTorn(t *testing.T) {
 		if err != nil {
 			return rels, err
 		}
-		if werr := os.WriteFile(filepath.Join(repo, "tracked.txt"), []byte("mutated-during-qualification\n"), 0o644); werr != nil {
+		if werr := os.WriteFile(filepath.Join(repo, "tracked.txt"), []byte("mutated-after-qualification\n"), 0o644); werr != nil {
 			return rels, werr
 		}
 		return rels, nil
@@ -392,7 +392,7 @@ func TestAddSourceMutationDuringQualificationNotTorn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(src) != "mutated-during-qualification\n" {
+	if string(src) != "mutated-after-qualification\n" {
 		t.Fatalf("source mutation lost: %q", src)
 	}
 }
