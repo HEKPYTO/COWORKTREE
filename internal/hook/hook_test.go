@@ -127,3 +127,39 @@ func TestHookFailureLeavesNoPartialTree(t *testing.T) {
 		t.Fatalf("partial dst remains, stat err = %v", err)
 	}
 }
+
+func TestHookNestedFromInnerWorktreeStaysAtMainRoot(t *testing.T) {
+	repo := makeHookRepo(t)
+	root := resolvedPath(t, repo)
+	runHook := func(cwd, name string) string {
+		input := `{"hook_event_name":"WorktreeCreate","cwd":"` + cwd + `","name":"` + name + `"}`
+		var stdout, stderr bytes.Buffer
+		code := Run(context.Background(), strings.NewReader(input), &stdout, &stderr)
+		if code != 0 {
+			t.Fatalf("hook %s from %s code=%d stdout=%q stderr=%q", name, cwd, code, stdout.String(), stderr.String())
+		}
+		lines := strings.Split(strings.TrimRight(stdout.String(), "\n"), "\n")
+		return lines[len(lines)-1]
+	}
+	outer := runHook(repo, "outer1")
+	outerWant := filepath.Join(root, ".claude", "worktrees", "outer1")
+	if resolvedPath(t, outer) != outerWant {
+		t.Fatalf("outer = %q want %q", outer, outerWant)
+	}
+	inner := runHook(outer, "inner1")
+	innerWant := filepath.Join(root, ".claude", "worktrees", "inner1")
+	if resolvedPath(t, inner) != innerWant {
+		t.Fatalf("inner = %q want %q", inner, innerWant)
+	}
+	if err := os.WriteFile(filepath.Join(innerWant, "wip.txt"), []byte("wip\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repo, "worktree", "remove", "--force", outerWant)
+	data, err := os.ReadFile(filepath.Join(innerWant, "wip.txt"))
+	if err != nil {
+		t.Fatalf("wip.txt lost after outer removal: %v", err)
+	}
+	if string(data) != "wip\n" {
+		t.Fatalf("wip.txt = %q", data)
+	}
+}

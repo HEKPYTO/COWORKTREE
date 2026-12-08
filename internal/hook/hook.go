@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"coworktree/internal/gitx"
+	"coworktree/internal/lifecycle"
 	"coworktree/internal/seed"
 )
 
@@ -86,19 +87,17 @@ func Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer) int {
 	if cwd == "" {
 		cwd = "."
 	}
-	root, err := gitx.New(cwd).Toplevel(ctx)
+	listOut, err := gitx.New(cwd).Output(ctx, "worktree", "list", "--porcelain", "-z")
 	if err != nil {
 		fmt.Fprintf(stderr, "coworktree: hook: %v\n", err)
 		return 1
 	}
-	if !filepath.IsAbs(root) {
-		abs, aerr := filepath.Abs(filepath.Join(cwd, root))
-		if aerr != nil {
-			fmt.Fprintf(stderr, "coworktree: hook: %v\n", aerr)
-			return 1
-		}
-		root = abs
+	rows := lifecycle.ParsePorcelainZ(listOut)
+	if len(rows) == 0 {
+		fmt.Fprintln(stderr, "coworktree: hook: no main worktree found")
+		return 1
 	}
+	root := rows[0].Path
 	root = filepath.Clean(root)
 	if resolved, rerr := filepath.EvalSymlinks(root); rerr == nil {
 		root = resolved

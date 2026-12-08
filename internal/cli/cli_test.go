@@ -343,3 +343,57 @@ func TestRunAddDashPath(t *testing.T) {
 		t.Fatalf("f.txt = %q", data)
 	}
 }
+
+func TestRunLifecycleAndHookDispatch(t *testing.T) {
+	repo := makeRepo(t)
+	chdir(t, repo)
+	var stdout, stderr bytes.Buffer
+	code := Run(context.Background(), []string{"list", "--sizes"}, strings.NewReader(""), &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("list --sizes code=%d stderr=%q", code, stderr.String())
+	}
+	if !strings.HasPrefix(stdout.String(), "path\tbranch.head\tapparent_bytes\tdisk_bytes\n") {
+		t.Fatalf("sizes output = %q", stdout.String())
+	}
+	resolvedRepo := repo
+	if r, err := filepath.EvalSymlinks(repo); err == nil {
+		resolvedRepo = r
+	}
+	if !strings.Contains(stdout.String(), resolvedRepo) {
+		t.Fatalf("sizes missing repo: %q", stdout.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	code = Run(context.Background(), []string{"prune", "--merged"}, strings.NewReader(""), &stdout, &stderr)
+	if code != 2 || stdout.String() != "" {
+		t.Fatalf("prune without dry-run code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	code = Run(context.Background(), []string{"prune", "--dry-run", "--merged"}, strings.NewReader(""), &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("prune dry-run code=%d stderr=%q", code, stderr.String())
+	}
+	if !strings.HasPrefix(stdout.String(), "path\tverdict\treason\tapparent_bytes\tdisk_bytes\n") {
+		t.Fatalf("prune output = %q", stdout.String())
+	}
+	input := `{"hook_event_name":"WorktreeCreate","cwd":"` + repo + `","name":"clihk"}`
+	stdout.Reset()
+	stderr.Reset()
+	code = Run(context.Background(), []string{"claude-worktree-create"}, strings.NewReader(input), &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("hook dispatch code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+	want := filepath.Join(resolvedRepo, ".claude", "worktrees", "clihk")
+	got := strings.TrimSpace(stdout.String())
+	if r, err := filepath.EvalSymlinks(got); err == nil {
+		got = r
+	}
+	if got != want {
+		t.Fatalf("hook path = %q want %q", got, want)
+	}
+	status := runGit(t, want, "status", "--porcelain")
+	if strings.TrimSpace(status) != "" {
+		t.Fatalf("hook tree status not clean: %q", status)
+	}
+}
