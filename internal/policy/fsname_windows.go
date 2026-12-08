@@ -29,8 +29,16 @@ func fsName(path string) string {
 	if err != nil {
 		return "unknown"
 	}
+	var volBuf [261]uint16
+	if err := windows.GetVolumePathName(rootPtr, &volBuf[0], uint32(len(volBuf))); err != nil {
+		return "unknown"
+	}
+	volPtr, err := windows.UTF16PtrFromString(windows.UTF16ToString(volBuf[:]))
+	if err != nil {
+		return "unknown"
+	}
 	var nameBuf [32]uint16
-	if err := windows.GetVolumeInformation(rootPtr, nil, 0, nil, nil, nil, &nameBuf[0], uint32(len(nameBuf))); err != nil {
+	if err := windows.GetVolumeInformation(volPtr, nil, 0, nil, nil, nil, &nameBuf[0], uint32(len(nameBuf))); err != nil {
 		return "unknown"
 	}
 	name := strings.ToLower(windows.UTF16ToString(nameBuf[:]))
