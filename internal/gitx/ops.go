@@ -85,10 +85,10 @@ func (r Repo) WorktreeAddNoCheckoutLocked(
 	if force {
 		args = append(args, "-f")
 	}
-	if commit == "" {
-		commit = "HEAD"
+	args = append(args, "--", path)
+	if commit != "" {
+		args = append(args, commit)
 	}
-	args = append(args, "--", path, commit)
 	return r.Run(ctx, args...)
 }
 
