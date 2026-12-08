@@ -1,7 +1,13 @@
 #!/usr/bin/env bash
 set -u
 fs="${1:?usage: probe-fs.sh FS}"
-out="${ARTIFACT_DIR:-fs-artifact}"
+case "$fs" in
+  btrfs|xfs) ;;
+  *) echo "FAIL probe-fs: unsupported filesystem $fs"; exit 1 ;;
+esac
+script_dir="$(cd "$(dirname "$0")" && pwd)"
+repo_root="$(cd "$script_dir/../.." && pwd)"
+out="${ARTIFACT_DIR:-$repo_root/fs-artifact}"
 mkdir -p "$out"
 result="$out/result.txt"
 work="$(mktemp -d)"
@@ -9,43 +15,47 @@ img="$work/image"
 mnt="$work/mnt"
 mkdir -p "$mnt"
 mounted=0
-skip() {
-  echo "SKIP $fs: $1" | tee -a "$result"
-  go version >>"$result" 2>&1 || true
-  git --version >>"$result" 2>&1 || true
-  exit 0
-}
 cleanup() {
-  if [ "$mounted" = 1 ]; then sudo umount "$mnt" || true; fi
+  if [ "$mounted" = 1 ]; then
+    sudo umount "$mnt" >/dev/null 2>&1 || true
+  fi
   rm -rf "$work"
 }
 trap cleanup EXIT
-command -v "mkfs.$fs" >/dev/null 2>&1 || skip "mkfs.$fs not available"
-command -v sudo >/dev/null 2>&1 || skip "sudo not available"
-truncate -s 512M "$img" || skip "cannot create image"
+fail() {
+  echo "FAIL $fs: $*" | tee -a "$result"
+  exit 1
+}
+for tool in "mkfs.$fs" mount umount sudo truncate go git; do
+  command -v "$tool" >/dev/null 2>&1 || fail "required tool missing: $tool"
+done
+sudo -n true >/dev/null 2>&1 || fail "passwordless sudo unavailable: sudo -n true failed"
+{
+  echo "filesystem: $fs"
+  uname -a
+  go version
+  git --version
+} >>"$result" 2>&1
 if [ "$fs" = btrfs ]; then
-  sudo mkfs.btrfs -f -q "$img" >>"$result" 2>&1 || skip "mkfs.btrfs failed"
+  mkfs.btrfs -V >>"$result" 2>&1 || fail "mkfs.btrfs -V failed"
 else
-  sudo mkfs.xfs -q "$img" >>"$result" 2>&1 || skip "mkfs.xfs failed"
+  mkfs.xfs -V >>"$result" 2>&1 || fail "mkfs.xfs -V failed"
 fi
-sudo mount -o loop "$img" "$mnt" >>"$result" 2>&1 || skip "loop mount not permitted"
+truncate -s 1G "$img" || fail "cannot create 1G image file"
+if [ "$fs" = btrfs ]; then
+  sudo mkfs.btrfs -f "$img" >>"$result" 2>&1 || fail "mkfs.btrfs failed on image"
+else
+  sudo mkfs.xfs -f "$img" >>"$result" 2>&1 || fail "mkfs.xfs failed on image"
+fi
+sudo mount -o loop "$img" "$mnt" >>"$result" 2>&1 || fail "loop mount failed for $fs image"
 mounted=1
-sudo chown "$(id -u):$(id -g)" "$mnt" >>"$result" 2>&1 || skip "cannot chown mount"
-go version >>"$result" 2>&1 || true
-git --version >>"$result" 2>&1 || true
-df -T "$mnt" >>"$result" 2>&1 || true
-go build -o "$work/git-coworktree" ./cmd/git-coworktree >>"$result" 2>&1 || { echo "FAIL $fs: build failed" >>"$result"; exit 1; }
-mkdir -p "$mnt/repo"
-cd "$mnt/repo" || { echo "FAIL $fs: cannot enter repo" >>"$result"; exit 1; }
-git init -q >>"$result" 2>&1 || { echo "FAIL $fs: git init failed" >>"$result"; exit 1; }
-git config user.email probe@example.invalid
-git config user.name Probe
-printf 'tracked\n' > f.txt
-git add f.txt >>"$result" 2>&1 || { echo "FAIL $fs: git add failed" >>"$result"; exit 1; }
-git commit -q -m init >>"$result" 2>&1 || { echo "FAIL $fs: git commit failed" >>"$result"; exit 1; }
-"$work/git-coworktree" add -b probe ../wt-probe >>"$result" 2>&1 || { echo "FAIL $fs: coworktree add failed" >>"$result"; exit 1; }
-status="$(git -C ../wt-probe status --porcelain)"
-if [ -n "$status" ]; then echo "FAIL $fs: status not clean: $status" >>"$result"; exit 1; fi
-cat ../wt-probe/f.txt >>"$result" 2>&1 || { echo "FAIL $fs: missing tracked file" >>"$result"; exit 1; }
-echo "PASS $fs: coworktree add clean on loopback" >>"$result"
+sudo chown "$(id -u):$(id -g)" "$mnt" >>"$result" 2>&1 || fail "cannot chown mount point"
+df -T "$mnt" >>"$result" 2>&1 || fail "df -T failed on mount"
+stat -f -c 'mount fstype: %T' "$mnt" >>"$result" 2>&1 || fail "stat fstype failed on mount"
+mkdir -p "$work/bin" || fail "cannot create bin dir"
+(cd "$repo_root" && go build -o "$work/bin/git-coworktree" ./cmd/git-coworktree) >>"$result" 2>&1 || fail "go build failed"
+echo "running smoke on $fs mount require=reflink" >>"$result"
+SMOKE_REQUIRE=reflink SMOKE_BIN="$work/bin/git-coworktree" SMOKE_WORK="$mnt/smoke-work" bash "$repo_root/.github/scripts/smoke.sh" >>"$result" 2>&1 || fail "runtime smoke failed on $fs"
+grep -q 'PASS smoke mode=reflinked' "$result" || fail "no reflink PASS line in smoke output on $fs"
+echo "PASS $fs: real reflink seed on loop mount, clean status, list identical, remove ok" | tee -a "$result"
 cat "$result"
