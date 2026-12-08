@@ -34,7 +34,7 @@ func ratioOfIntPtrs(ours, oracle *int64) *float64 {
 	return ratioPtr(float64(*ours), float64(*oracle))
 }
 
-func finishSota(rep *SotaReport, jsonPath string) int {
+func finishCompare(rep *CompareReport, jsonPath string) int {
 	if rep.LoadAfter == "" {
 		rep.LoadAfter = loadAverage()
 	}
@@ -43,7 +43,7 @@ func finishSota(rep *SotaReport, jsonPath string) int {
 		rep.Ratios.Max = &m
 	}
 	corrOK := len(rep.Sides) == 2 && rep.Sides[0].correctnessOK() && rep.Sides[1].correctnessOK()
-	rep.Pass = rep.Error == "" && sotaPass(rep.Ratios, corrOK)
+	rep.Pass = rep.Error == "" && comparePass(rep.Ratios, corrOK)
 	data, err := json.MarshalIndent(rep, "", "  ")
 	writeErr := err
 	if err == nil {
@@ -55,25 +55,25 @@ func finishSota(rep *SotaReport, jsonPath string) int {
 		fmt.Println("NaN")
 	}
 	if writeErr != nil {
-		fmt.Fprintf(os.Stderr, "sota: write json: %v\n", writeErr)
+		fmt.Fprintf(os.Stderr, "compare: write json: %v\n", writeErr)
 		return 2
 	}
-	fmt.Fprintf(os.Stderr, "sota: wrote %s pass=%v\n", jsonPath, rep.Pass)
+	fmt.Fprintf(os.Stderr, "compare: wrote %s pass=%v\n", jsonPath, rep.Pass)
 	if !ok {
-		fmt.Fprintln(os.Stderr, "sota: ratio unavailable (missing side or non-positive oracle metric)")
+		fmt.Fprintln(os.Stderr, "compare: ratio unavailable (missing side or non-positive oracle metric)")
 		return 2
 	}
 	if !rep.Pass {
-		fmt.Fprintln(os.Stderr, "sota: FAIL ratio above 1.0 or correctness not ok")
+		fmt.Fprintln(os.Stderr, "compare: FAIL ratio above 1.0 or correctness not ok")
 		return 1
 	}
 	return 0
 }
 
-func sotaSideFrom(name, binPath string, s SideResult) SotaSide {
-	out := SotaSide{Name: name, Binary: s.Binary, BinarySHA256: sha256Hex(binPath), Errors: s.Errors}
+func compareSideFrom(name, binPath string, s SideResult) CompareSide {
+	out := CompareSide{Name: name, Binary: s.Binary, BinarySHA256: sha256Hex(binPath), Errors: s.Errors}
 	for _, sm := range s.Samples {
-		out.AddSamples = append(out.AddSamples, SotaSample{Seconds: secondsFloat(sm.Seconds), DFBytes: sm.DFBytes, Tracked: sm.Tracked, Payload: sm.Payload, StatusClean: sm.StatusClean, WorkOK: sm.WorkOK})
+		out.AddSamples = append(out.AddSamples, CompareSample{Seconds: secondsFloat(sm.Seconds), DFBytes: sm.DFBytes, Tracked: sm.Tracked, Payload: sm.Payload, StatusClean: sm.StatusClean, WorkOK: sm.WorkOK})
 	}
 	if d, ok := medianDuration(s.Samples); ok {
 		f := secondsFloat(d)
@@ -92,10 +92,10 @@ func sotaSideFrom(name, binPath string, s SideResult) SotaSide {
 	return out
 }
 
-func runSota(cfg FixtureConfig, runs, warmup int, oursPath, oraclePath, jsonPath string) int {
+func runCompare(cfg FixtureConfig, runs, warmup int, oursPath, oraclePath, jsonPath string) int {
 	hostname, _ := os.Hostname()
-	rep := SotaReport{
-		Schema:        "coworktree-sota/v1",
+	rep := CompareReport{
+		Schema:        "coworktree-compare/v1",
 		GeneratedAt:   time.Now().UTC().Format(time.RFC3339),
 		Hostname:      hostname,
 		OS:            runtime.GOOS + "/" + runtime.GOARCH,
@@ -103,36 +103,36 @@ func runSota(cfg FixtureConfig, runs, warmup int, oursPath, oraclePath, jsonPath
 		LoadBefore:    loadAverage(),
 		Git:           gitVersion(),
 		Go:            goVersion(),
-		Fixture:       sotaFixture{Tracked: cfg.Tracked, Payload: cfg.Payload, TrackedBytes: cfg.TrackedBytes, PayloadBytes: cfg.PayloadBytes, SparseBytes: cfg.SparseBytes},
+		Fixture:       compareFixture{Tracked: cfg.Tracked, Payload: cfg.Payload, TrackedBytes: cfg.TrackedBytes, PayloadBytes: cfg.PayloadBytes, SparseBytes: cfg.SparseBytes},
 		Runs:          runs,
 		Warmup:        warmup,
 		OursPath:      oursPath,
 		OraclePath:    oraclePath,
-		VerifyCommand: sotaVerifyCommand(runs, warmup, oursPath, oraclePath, jsonPath, cfg),
-		Method:        sotaMethods(runs, warmup),
+		VerifyCommand: compareVerifyCommand(runs, warmup, oursPath, oraclePath, jsonPath, cfg),
+		Method:        compareMethods(runs, warmup),
 		LowerIsBetter: true,
 		Target:        1.0,
 	}
 	if !resolveBinary(oursPath) || !resolveBinary(oraclePath) {
-		rep.Error = "ours and oracle binaries required for -sota"
-		return finishSota(&rep, jsonPath)
+		rep.Error = "ours and oracle binaries required for -compare"
+		return finishCompare(&rep, jsonPath)
 	}
-	tmpRoot, err := os.MkdirTemp("", "coworktree-sota-*")
+	tmpRoot, err := os.MkdirTemp("", "coworktree-compare-*")
 	if err != nil {
 		rep.Error = err.Error()
-		return finishSota(&rep, jsonPath)
+		return finishCompare(&rep, jsonPath)
 	}
 	defer os.RemoveAll(tmpRoot)
 	rep.FreeStartBytes, _ = freeBytes(tmpRoot)
 	src := filepath.Join(tmpRoot, "repo")
 	if err := GenerateFixture(src, cfg); err != nil {
 		rep.Error = err.Error()
-		return finishSota(&rep, jsonPath)
+		return finishCompare(&rep, jsonPath)
 	}
-	return runSotaCollected(&rep, src, cfg, runs, warmup, oursPath, oraclePath, tmpRoot, jsonPath)
+	return runCompareCollected(&rep, src, cfg, runs, warmup, oursPath, oraclePath, tmpRoot, jsonPath)
 }
 
-func runSotaCollected(rep *SotaReport, src string, cfg FixtureConfig, runs, warmup int, oursPath, oraclePath, tmpRoot, jsonPath string) int {
+func runCompareCollected(rep *CompareReport, src string, cfg FixtureConfig, runs, warmup int, oursPath, oraclePath, tmpRoot, jsonPath string) int {
 	rep.LoadBefore = loadAverage()
 	bins := map[string]string{"ours": oursPath, "oracle": oraclePath}
 	sidesIn := []SideResult{
@@ -141,12 +141,12 @@ func runSotaCollected(rep *SotaReport, src string, cfg FixtureConfig, runs, warm
 	}
 	collected := collectRuns(src, cfg, sidesIn, oursPath, oraclePath, warmup, runs, tmpRoot)
 	for _, s := range collected {
-		rep.Sides = append(rep.Sides, sotaSideFrom(s.Name, bins[s.Name], s))
+		rep.Sides = append(rep.Sides, compareSideFrom(s.Name, bins[s.Name], s))
 	}
 	for i := range rep.Sides {
 		name := rep.Sides[i].Name
 		dest := filepath.Join(tmpRoot, "rss-"+name)
-		branch := "sota-rss-" + name
+		branch := "compare-rss-" + name
 		m := runMeasured(src, bins[name], "add", "-b", branch, dest)
 		sec := secondsFloat(m.Seconds)
 		rep.Sides[i].PeakRSSRunSeconds = &sec
@@ -171,10 +171,10 @@ func runSotaCollected(rep *SotaReport, src string, cfg FixtureConfig, runs, warm
 		rep.Ratios.ColdStart = ratioOfPtrs(o.ColdStartSeconds, x.ColdStartSeconds)
 		rep.Ratios.WarmStart = ratioOfPtrs(o.WarmStartSeconds, x.WarmStartSeconds)
 	}
-	return finishSota(rep, jsonPath)
+	return finishCompare(rep, jsonPath)
 }
 
-func collectListTimes(rep *SotaReport, cfg FixtureConfig, bins map[string]string, tmpRoot string) {
+func collectListTimes(rep *CompareReport, cfg FixtureConfig, bins map[string]string, tmpRoot string) {
 	type listTarget struct {
 		idx     int
 		repoDir string

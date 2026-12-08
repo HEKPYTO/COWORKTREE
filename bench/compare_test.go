@@ -34,27 +34,27 @@ func TestRatioOf(t *testing.T) {
 }
 
 func TestComputeMaxRatioAndPass(t *testing.T) {
-	r := SotaRatios{AddWall: new(0.5), PeakRSS: new(1.0), ColdStart: new(0.9), WarmStart: new(0.8), Disk: new(1.0)}
+	r := CompareRatios{AddWall: new(0.5), PeakRSS: new(1.0), ColdStart: new(0.9), WarmStart: new(0.8), Disk: new(1.0)}
 	m, ok := computeMaxRatio(r)
 	if !ok || math.Abs(m-1.0) > 1e-9 {
 		t.Fatalf("max=%v ok=%v want 1 true", m, ok)
 	}
-	if !sotaPass(r, true) {
+	if !comparePass(r, true) {
 		t.Fatal("all ratios at or below 1 with correctness must pass")
 	}
 	r.Disk = new(1.000001)
-	if sotaPass(r, true) {
+	if comparePass(r, true) {
 		t.Fatal("any ratio above 1 must fail")
 	}
 	r.Disk = new(0.5)
-	if sotaPass(r, false) {
+	if comparePass(r, false) {
 		t.Fatal("correctness fail must fail")
 	}
 	r.Disk = nil
 	if _, ok := computeMaxRatio(r); ok {
 		t.Fatal("missing ratio must not produce max")
 	}
-	if sotaPass(r, true) {
+	if comparePass(r, true) {
 		t.Fatal("missing ratio must fail")
 	}
 }
@@ -84,12 +84,12 @@ func TestMedianDurationSamples(t *testing.T) {
 	}
 }
 
-func TestSotaJSONShape(t *testing.T) {
-	rep := SotaReport{
-		Schema: "coworktree-sota/v1", LowerIsBetter: true, Target: 1.0,
-		Method: sotaMethods(10, 2),
-		Ratios: SotaRatios{AddWall: new(0.5), Disk: nil},
-		Sides: []SotaSide{{
+func TestCompareJSONShape(t *testing.T) {
+	rep := CompareReport{
+		Schema: "coworktree-compare/v1", LowerIsBetter: true, Target: 1.0,
+		Method: compareMethods(10, 2),
+		Ratios: CompareRatios{AddWall: new(0.5), Disk: nil},
+		Sides: []CompareSide{{
 			Name: "ours", AddMedianSeconds: new(1.25),
 			PeakRSSBytes: new(int64(4096)), PeakRSSUnit: "bytes", ListSeconds: []float64{0.1, 0.2},
 		}},
@@ -139,7 +139,7 @@ func TestSotaJSONShape(t *testing.T) {
 }
 
 func TestRunMeasuredHelper(t *testing.T) {
-	m := runMeasured(".", os.Args[0], "-test.run=^TestNonexistentSotaXYZ$")
+	m := runMeasured(".", os.Args[0], "-test.run=^TestNonexistentCompareXYZ$")
 	if m.Err != nil {
 		t.Fatalf("runMeasured test binary: %v", m.Err)
 	}
@@ -159,7 +159,7 @@ func TestRunMeasuredMissingCommand(t *testing.T) {
 }
 
 func TestTimedExecAndEnvHelpers(t *testing.T) {
-	d, err := timedExec(".", nil, os.Args[0], "-test.run=^TestNonexistentSotaXYZ$")
+	d, err := timedExec(".", nil, os.Args[0], "-test.run=^TestNonexistentCompareXYZ$")
 	if err != nil {
 		t.Fatalf("timedExec: %v", err)
 	}
@@ -178,9 +178,9 @@ func TestTimedExecAndEnvHelpers(t *testing.T) {
 	}
 }
 
-func TestSotaVerifyCommand(t *testing.T) {
-	got := sotaVerifyCommand(10, 2, "/tmp/git-coworktree-sota", "/tmp/coworktree-oracle/git-coworktree", "/tmp/sota.json", DefaultFixtureConfig())
-	want := "go run ./bench -sota -runs=10 -warmup=2 -ours=/tmp/git-coworktree-sota -oracle=/tmp/coworktree-oracle/git-coworktree -json=/tmp/sota.json"
+func TestCompareVerifyCommand(t *testing.T) {
+	got := compareVerifyCommand(10, 2, "/tmp/git-coworktree-compare", "/tmp/coworktree-oracle/git-coworktree", "/tmp/compare.json", DefaultFixtureConfig())
+	want := "go run ./bench -compare -runs=10 -warmup=2 -ours=/tmp/git-coworktree-compare -oracle=/tmp/coworktree-oracle/git-coworktree -json=/tmp/compare.json"
 	if got != want {
 		t.Fatalf("verify command:\n got %q\nwant %q", got, want)
 	}
@@ -255,18 +255,18 @@ func TestMedianFloats(t *testing.T) {
 	}
 }
 
-func TestFinishSotaTempJSON(t *testing.T) {
-	mkRep := func(disk float64) *SotaReport {
-		side := func(name string) SotaSide {
-			return SotaSide{Name: name, WorkOK: true, PeakRSSWorkOK: true, ListOK: true}
+func TestFinishCompareTempJSON(t *testing.T) {
+	mkRep := func(disk float64) *CompareReport {
+		side := func(name string) CompareSide {
+			return CompareSide{Name: name, WorkOK: true, PeakRSSWorkOK: true, ListOK: true}
 		}
-		return &SotaReport{
-			Sides:  []SotaSide{side("ours"), side("oracle")},
-			Ratios: SotaRatios{AddWall: new(0.5), PeakRSS: new(0.5), ColdStart: new(0.5), WarmStart: new(0.5), Disk: new(disk)},
+		return &CompareReport{
+			Sides:  []CompareSide{side("ours"), side("oracle")},
+			Ratios: CompareRatios{AddWall: new(0.5), PeakRSS: new(0.5), ColdStart: new(0.5), WarmStart: new(0.5), Disk: new(disk)},
 		}
 	}
 	p1 := t.TempDir() + "/pass.json"
-	if code := finishSota(mkRep(0.5), p1); code != 0 {
+	if code := finishCompare(mkRep(0.5), p1); code != 0 {
 		t.Fatalf("pass case code=%d want 0", code)
 	}
 	data, err := os.ReadFile(p1)
@@ -285,7 +285,7 @@ func TestFinishSotaTempJSON(t *testing.T) {
 		t.Fatalf("max_ratio=%v want 0.5", ratios["max_ratio"])
 	}
 	p2 := t.TempDir() + "/fail.json"
-	if code := finishSota(mkRep(1.5), p2); code != 1 {
+	if code := finishCompare(mkRep(1.5), p2); code != 1 {
 		t.Fatalf("fail case code=%d want 1", code)
 	}
 }
