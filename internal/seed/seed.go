@@ -193,7 +193,9 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 	if _, err := os.Stat(dstAbs); err == nil {
 		dstExisted = true
 	}
-	if err := srcRepo.WorktreeAddNoCheckoutLocked(ctx, dstAbs, commit, req.Branch, req.BranchForce, req.Detach, req.Force); err != nil {
+	addErr := srcRepo.WorktreeAddNoCheckoutLocked(ctx, dstAbs, commit,
+		req.Branch, req.BranchForce, req.Detach, req.Force)
+	if addErr != nil {
 		cctx, cancel := freshCtx(ctx)
 		created := newBranches(cctx, srcRepo, beforeBranches, branchesKnown)
 		cancel()
