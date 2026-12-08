@@ -188,11 +188,11 @@ func cleanup(ctx context.Context, srcRepo gitx.Repo, dstAbs string, createdBranc
 	_ = srcRepo.WorktreeUnlock(cctx, dstAbs)
 	_ = srcRepo.WorktreeRemove(cctx, dstAbs)
 	_ = srcRepo.WorktreePrune(cctx)
-	if release != nil {
-		release()
-	}
 	for _, branch := range createdBranches {
 		_ = srcRepo.BranchDelete(cctx, branch)
+	}
+	if release != nil {
+		release()
 	}
 	if removeDir {
 		_ = os.RemoveAll(dstAbs)
@@ -473,7 +473,11 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 	dstRepo := gitx.New(dstAbs)
 	fatal := func(err error) (Result, error) {
 		cctx, cancel := freshCtx(ctx)
+		release, _ := acquireWorktreeLock(cctx, srcRepo)
 		created := newBranches(cctx, srcRepo, beforeBranches, branchesKnown)
+		if release != nil {
+			release()
+		}
 		cancel()
 		cleanup(ctx, srcRepo, dstAbs, created, true)
 		if dstEmptyDir {
