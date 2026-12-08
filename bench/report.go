@@ -188,6 +188,9 @@ func diskClaim(r Report) string {
 	if !okOursDF || !okNativeDF {
 		return "Disk claim: inconclusive (no df samples)."
 	}
+	if 0 >= oursDF {
+		return "Disk claim: inconclusive (ours df median is not positive)."
+	}
 	if 0 >= nativeDF {
 		return "Disk claim: inconclusive (native median df is not positive)."
 	}
@@ -196,7 +199,7 @@ func diskClaim(r Report) string {
 	if reduction >= 90 {
 		word = "pass"
 	}
-	return fmt.Sprintf("Disk claim: %s (ours median df %.1f MB vs native %.1f MB, %.1f%% lower).", word, mb(oursDF), mb(nativeDF), reduction)
+	return fmt.Sprintf("Disk claim: %s (tracked-only vs native; ours median df %.1f MB vs native %.1f MB, %.1f%% lower).", word, mb(oursDF), mb(nativeDF), reduction)
 }
 
 func timeClaim(r Report) string {
@@ -225,6 +228,29 @@ func timeClaim(r Report) string {
 	return fmt.Sprintf("Time claim: %s (ours median %.3fs vs native %.3fs).", word, oursMed.Seconds(), nativeMed.Seconds())
 }
 
+func equalWorkClaim(r Report) string {
+	ours, okOurs := findSide(r.Sides, "ours")
+	oracle, okOracle := findSide(r.Sides, "oracle")
+	if !okOracle || oracle.NotRun || len(oracle.Samples) == 0 {
+		return "Equal-work claim: inconclusive (oracle not run)."
+	}
+	if !okOurs || ours.NotRun || len(ours.Samples) == 0 {
+		return "Equal-work claim: inconclusive (ours not run)."
+	}
+	oursDF, okOursDF := medianDF(ours.Samples)
+	oracleDF, okOracleDF := medianDF(oracle.Samples)
+	oursMed, okOursMed := medianDuration(ours.Samples)
+	oracleMed, okOracleMed := medianDuration(oracle.Samples)
+	if !okOursDF || !okOracleDF || !okOursMed || !okOracleMed {
+		return "Equal-work claim: inconclusive (no samples)."
+	}
+	if 0 >= oracleDF {
+		return "Equal-work claim: inconclusive (oracle median df is not positive)."
+	}
+	reduction := (1 - float64(oursDF)/float64(oracleDF)) * 100
+	return fmt.Sprintf("Equal-work claim: ours median df %.1f MB vs oracle %.1f MB (%.1f%% lower), ours median %.3fs vs oracle %.3fs, errors ours=%d oracle=%d, status clean ours=%v oracle=%v.", mb(oursDF), mb(oracleDF), reduction, oursMed.Seconds(), oracleMed.Seconds(), ours.Errors, oracle.Errors, ours.StatusClean, oracle.StatusClean)
+}
+
 func FormatReport(r Report) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Benchmark results - %s (%s)\n\n", r.Date, r.OS)
@@ -238,7 +264,7 @@ func FormatReport(r Report) string {
 	fmt.Fprintf(&b, "Fixture: tracked %d x %d bytes, payload %d x %d bytes, sparse %d bytes; %d runs per side after %d warmups discarded\n", r.Fixture.Tracked, r.Fixture.TrackedBytes, r.Fixture.Payload, r.Fixture.PayloadBytes, r.Fixture.SparseBytes, r.Runs, r.Warmup)
 	fmt.Fprintf(&b, "Payload support: %s\n", payloadSupport(r.Sides))
 	if payloadSupportDiffers(r.Sides) {
-		b.WriteString("Scope note: payload placement differs by side, so `df` deltas are not same-work comparisons across sides with different support; the copy side seeds the tracked tree only.\n")
+		b.WriteString("Scope note: payload placement differs by side, so `df` deltas are not same-work comparisons across sides with different support; native and copy are tracked-only, ours and oracle place tracked plus payload.\n")
 	}
 	b.WriteString("\n| Side | Binary and version | Median seconds | Range seconds | df delta MB | Errors | Status clean |\n")
 	b.WriteString("| --- | --- | --- | --- | --- | --- | --- |\n")
@@ -265,6 +291,7 @@ func FormatReport(r Report) string {
 	b.WriteString("\n")
 	b.WriteString(diskClaim(r) + "\n")
 	b.WriteString(timeClaim(r) + "\n")
+	b.WriteString(equalWorkClaim(r) + "\n")
 	b.WriteString("Speed caveat: no limiter profile recorded by this harness; a time pass is median evidence only.\n\n")
 	b.WriteString("Regenerate:\n\n```sh\n")
 	b.WriteString(r.Regen + "\n")

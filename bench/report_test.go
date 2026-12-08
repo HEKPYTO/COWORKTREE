@@ -59,8 +59,9 @@ func TestFormatReport(t *testing.T) {
 		"Payload support:",
 		"Regenerate:",
 		"go run ./bench -runs=10 -warmup=2",
-		"Disk claim: pass (ours median df 1.5 MB vs native 41.0 MB, 96.3% lower).",
+		"Disk claim: pass (tracked-only vs native; ours median df 1.5 MB vs native 41.0 MB, 96.3% lower).",
 		"Time claim: inconclusive (ranges overlap native; ours median 0.300s vs native 0.200s).",
+		"Equal-work claim: inconclusive (oracle not run).",
 		"41.0 (40.0-42.0)",
 		"Speed caveat: no limiter profile recorded",
 	} {
@@ -75,6 +76,12 @@ func TestFormatReport(t *testing.T) {
 	scoped := FormatReport(report)
 	if !strings.Contains(scoped, "Scope note: payload placement differs by side") {
 		t.Fatalf("scoped report missing scope note\n%s", scoped)
+	}
+	if !strings.Contains(scoped, "Equal-work claim: ours median df 1.5 MB vs oracle 1.0 MB (-50.0% lower)") {
+		t.Fatalf("scoped report missing equal-work claim\n%s", scoped)
+	}
+	if !strings.Contains(scoped, "errors ours=0 oracle=0") || !strings.Contains(scoped, "status clean ours=true oracle=false") {
+		t.Fatalf("scoped equal-work claim missing errors/status\n%s", scoped)
 	}
 	fast := sampleReport()
 	fast.Sides[1].Samples = []RunSample{
@@ -93,6 +100,12 @@ func TestFormatReport(t *testing.T) {
 	}
 	if !strings.Contains(brokenText, "Time claim: fail (our error count is above zero).") {
 		t.Fatalf("broken report missing time fail\n%s", brokenText)
+	}
+	negative := sampleReport()
+	negative.Sides[1].Samples = []RunSample{{Seconds: 200 * time.Millisecond, DFBytes: -1048576, StatusClean: true, WorkOK: true}}
+	negativeText := FormatReport(negative)
+	if !strings.Contains(negativeText, "Disk claim: inconclusive (ours df median is not positive).") {
+		t.Fatalf("negative df report missing inconclusive guard\n%s", negativeText)
 	}
 	if strings.Contains(text, "| ours | /tmp/git-coworktree-test/git-coworktree | 0.300 |") == false {
 		t.Fatalf("ours median missing\n%s", text)
@@ -120,5 +133,22 @@ func TestMedianDuration(t *testing.T) {
 	}
 	if got := rangeSeconds(samples); got != "1.000-4.000" {
 		t.Fatalf("range = %q", got)
+	}
+}
+
+func TestExpectedPayloadForOurs(t *testing.T) {
+	cfg := DefaultFixtureConfig()
+	want := ExpectedPayloadRegular(cfg)
+	if got := expectedPayloadFor("ours", cfg); got != want {
+		t.Fatalf("ours expected payload = %d want %d", got, want)
+	}
+	if got := expectedPayloadFor("oracle", cfg); got != want {
+		t.Fatalf("oracle expected payload = %d want %d", got, want)
+	}
+	if got := expectedPayloadFor("native", cfg); got != 0 {
+		t.Fatalf("native expected payload = %d want 0", got)
+	}
+	if got := expectedPayloadFor("copy", cfg); got != 0 {
+		t.Fatalf("copy expected payload = %d want 0", got)
 	}
 }
