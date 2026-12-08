@@ -34,6 +34,21 @@ func TestNativeListLinkedParity(t *testing.T) {
 	}
 }
 
+func TestNativeListLinkedUnderSymlinkParity(t *testing.T) {
+	repo := makeRepo(t)
+	realBase := t.TempDir()
+	linkBase := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(realBase, linkBase); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	linked := filepath.Join(linkBase, "linked-wt")
+	runGit(t, repo, "worktree", "add", "-q", "-b", "symlinkbr", linked)
+	want := runGit(t, repo, "worktree", "list")
+	if got := nativeList(t, repo); got != want {
+		t.Fatalf("symlink-parent parity\nours:\n%s\nnative:\n%s", got, want)
+	}
+}
+
 func TestNativeListDetachedFallbackParity(t *testing.T) {
 	repo := makeRepo(t)
 	linked := filepath.Join(t.TempDir(), "det-wt")

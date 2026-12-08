@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -467,5 +468,40 @@ func TestPatchAndVerifyIndexPreFlushError(t *testing.T) {
 	}
 	if err := flush(); err == nil {
 		t.Fatal("flush on missing index must error")
+	}
+}
+func TestPatchAndVerifyIndexSingleLstatFailClosed(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("stat patch unsupported on windows")
+	}
+	ctx := context.Background()
+	src, dst, dstRepo := makePatchFixture(t)
+	copyInto(t, src, dst, "tracked.txt")
+	copyInto(t, src, dst, "sub/inner.txt")
+	qualified := map[string]bool{"tracked.txt": true, "sub/inner.txt": true}
+	orig := indexLstat
+	var calls atomic.Int64
+	mutated := false
+	indexLstat = func(path string) (os.FileInfo, error) {
+		calls.Add(1)
+		info, err := orig(path)
+		if err == nil && strings.HasSuffix(path, "tracked.txt") && !mutated {
+			mutated = true
+			if werr := os.WriteFile(path, []byte("mutated\n"), 0o644); werr != nil {
+				return nil, werr
+			}
+		}
+		return info, err
+	}
+	t.Cleanup(func() { indexLstat = orig })
+	mm, err := dstRepo.PatchAndVerifyIndex(ctx, dst, qualified)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("lstat calls = %d want 2", got)
+	}
+	if len(mm) != 1 || mm[0] != "tracked.txt" {
+		t.Fatalf("mismatched = %v want [tracked.txt]", mm)
 	}
 }
