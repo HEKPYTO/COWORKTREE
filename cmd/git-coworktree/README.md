@@ -21,6 +21,9 @@ Binary entrypoint for `git coworktree`. The binary is named
   both direct `git-coworktree` and dispatched `git coworktree`
   invocations. See the root README for install steps, including
   fish startup sourcing for dispatch.
+- `version` prints `git-coworktree VERSION (COMMIT)`. Source builds
+  report `dev` for both. Release builds inject the tag version without
+  the leading `v` and the short commit through `-ldflags`.
 - `list --sizes` prints path, branch or detached head, apparent
   bytes, and disk bytes per worktree, excluding each worktree's
   `.git` entry. Plain `list` stays byte-identical to native git.
@@ -56,6 +59,24 @@ PATH=/tmp/git-coworktree-test:$PATH git coworktree list
 GOOS=windows GOARCH=amd64 go build -o /tmp/coworktree-windows.exe ./cmd/git-coworktree
 GOOS=linux GOARCH=amd64 go build -o /tmp/coworktree-linux ./cmd/git-coworktree
 ```
+
+## Release assets
+
+Pushing a `v*` tag runs `.github/workflows/release.yml`, which calls
+`scripts/build-release.sh VERSION COMMIT dist`. For version `0.1.0` it
+uploads these assets to the GitHub release for the tag:
+
+- `git-coworktree_0.1.0_darwin_amd64.tar.gz`
+- `git-coworktree_0.1.0_darwin_arm64.tar.gz`
+- `git-coworktree_0.1.0_linux_amd64.tar.gz`
+- `git-coworktree_0.1.0_linux_arm64.tar.gz`
+- `git-coworktree_0.1.0_windows_amd64.zip`
+- `git-coworktree_0.1.0_windows_arm64.zip`
+- `git-coworktree_0.1.0_checksums.txt`
+
+Each archive has a top-level directory named after the archive without
+its extension, containing `git-coworktree` (or `git-coworktree.exe` on
+Windows). The checksums file lists the SHA-256 of every archive.
 
 See `internal/README.md` for package responsibilities and the exact
 passthrough rules.
