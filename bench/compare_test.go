@@ -99,8 +99,8 @@ func TestCompareJSONShape(t *testing.T) {
 		Sides: []CompareSide{{
 			Name: "ours", AddMedianSeconds: new(1.25),
 			PeakRSSMedianBytes: new(int64(4096)), PeakRSSUnit: "bytes",
-			ColdSamples: []float64{0.1, 0.2}, WarmSamples: []float64{0.05, 0.06},
-			AddSamples: []CompareSample{{Seconds: 1, DFBytes: 10, PeakRSSBytes: 4096, PeakRSSRaw: 4096}},
+			ColdSamples: []ListSample{{Round: 0, Seconds: 0.1}, {Round: 1, Seconds: 0.2}}, WarmSamples: []ListSample{{Round: 0, Seconds: 0.05}, {Round: 1, Seconds: 0.06}},
+			AddSamples: []CompareSample{{Round: 0, Seconds: 1, DFBytes: 10, PeakRSSBytes: 4096, PeakRSSRaw: 4096}},
 		}},
 	}
 	data, err := json.Marshal(rep)
@@ -210,22 +210,6 @@ func TestCompareVerifyCommand(t *testing.T) {
 	want := "go run ./bench -compare -runs=10 -warmup=2 -ours=/tmp/git-coworktree-compare -oracle=/tmp/coworktree-oracle/git-coworktree -json=/tmp/compare.json"
 	if got != want {
 		t.Fatalf("verify command:\n got %q\nwant %q", got, want)
-	}
-}
-
-func TestClampedDFs(t *testing.T) {
-	got := clampedDFs([]float64{-5, 0, 7})
-	want := []float64{0, 0, 7}
-	if len(got) != len(want) {
-		t.Fatalf("clampedDFs=%v want %v", got, want)
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("clampedDFs=%v want %v", got, want)
-		}
-	}
-	if got := clampedDFs(nil); len(got) != 0 {
-		t.Fatalf("nil clampedDFs len=%d", len(got))
 	}
 }
 
@@ -352,6 +336,51 @@ func TestPairedEffect(t *testing.T) {
 	}
 }
 
+func TestPairedByRoundOffsetSamples(t *testing.T) {
+	ours := CompareSide{Name: "ours", ListOK: true,
+		AddSamples: []CompareSample{
+			{Round: 0, Seconds: 1, PeakRSSBytes: 100, DFBytes: 100},
+			{Round: 1, Seconds: 2, PeakRSSBytes: 200, DFBytes: 200},
+			{Round: 2, Seconds: 4, PeakRSSBytes: 400, DFBytes: 400},
+		},
+		ColdSamples: []ListSample{{Round: 0, Seconds: 1}, {Round: 1, Seconds: 2}},
+		WarmSamples: []ListSample{{Round: 0, Seconds: 1}, {Round: 1, Seconds: 2}},
+	}
+	oracle := CompareSide{Name: "oracle", ListOK: true,
+		AddSamples: []CompareSample{
+			{Round: 1, Seconds: 2, PeakRSSBytes: 100, DFBytes: 200},
+			{Round: 2, Seconds: 2, PeakRSSBytes: 200, DFBytes: 400},
+			{Round: 3, Seconds: 100, PeakRSSBytes: 9999, DFBytes: 9999},
+		},
+		ColdSamples: []ListSample{{Round: 1, Seconds: 2}, {Round: 2, Seconds: 100}},
+		WarmSamples: []ListSample{{Round: 1, Seconds: 2}, {Round: 2, Seconds: 100}},
+	}
+	wall := pairedFromSamples(ours, oracle, func(s CompareSample) float64 { return s.Seconds })
+	if wall.N != 2 || wall.Wins != 0 || wall.Ties != 1 || wall.Losses != 1 || wall.Median == nil || *wall.Median != 1.5 {
+		t.Fatalf("wall=%+v want N=2 W/T/L=0/1/1 median=1.5", wall)
+	}
+	rss := pairedFromSamples(ours, oracle, func(s CompareSample) float64 { return float64(s.PeakRSSBytes) })
+	if rss.N != 2 || rss.Wins != 0 || rss.Ties != 0 || rss.Losses != 2 || rss.Median == nil || *rss.Median != 2 {
+		t.Fatalf("rss=%+v want N=2 W/T/L=0/0/2 median=2", rss)
+	}
+	disk := pairedFromSamples(ours, oracle, func(s CompareSample) float64 { return clampedDFBytes(s.DFBytes) })
+	if disk.N != 2 || disk.Ties != 2 {
+		t.Fatalf("disk=%+v want N=2 ties=2", disk)
+	}
+	cold := pairedListSamples(ours, oracle, func(s CompareSide) []ListSample { return s.ColdSamples })
+	if cold.N != 1 || cold.Ties != 1 || cold.Median == nil || *cold.Median != 1 {
+		t.Fatalf("cold=%+v want N=1 ties=1 median=1", cold)
+	}
+	oracleBad := oracle
+	oracleBad.ListOK = false
+	if got := pairedListSamples(ours, oracleBad, func(s CompareSide) []ListSample { return s.WarmSamples }); got != nil {
+		t.Fatalf("warm with ListOK=false=%+v want nil", got)
+	}
+	if e := pairedEffect([]float64{1, 2}, []float64{2}); e.N != 0 || e.Median != nil {
+		t.Fatalf("unequal pairedEffect=%+v want N=0 nil median", e)
+	}
+}
+
 func TestQuartiles(t *testing.T) {
 	q1, med, q3, ok := quartiles([]float64{4, 1, 3, 2})
 	if !ok || q1 != 1.75 || med != 2.5 || q3 != 3.25 {
@@ -364,11 +393,11 @@ func TestQuartiles(t *testing.T) {
 
 func TestCompareSideFromPeakRSS(t *testing.T) {
 	s := SideResult{Name: "ours", Samples: []RunSample{
-		{Seconds: time.Second, PeakRSSBytes: 100, PeakRSSRaw: 100, PeakRSSUnit: "bytes", WorkOK: true, StatusClean: true},
-		{Seconds: time.Second, PeakRSSBytes: 300, PeakRSSRaw: 300, PeakRSSUnit: "bytes", WorkOK: true, StatusClean: true},
+		{Round: 0, Seconds: time.Second, PeakRSSBytes: 100, PeakRSSRaw: 100, PeakRSSUnit: "bytes", WorkOK: true, StatusClean: true},
+		{Round: 1, Seconds: time.Second, PeakRSSBytes: 300, PeakRSSRaw: 300, PeakRSSUnit: "bytes", WorkOK: true, StatusClean: true},
 	}}
 	out := compareSideFrom("ours", os.Args[0], s)
-	if len(out.AddSamples) != 2 || out.AddSamples[1].PeakRSSBytes != 300 {
+	if len(out.AddSamples) != 2 || out.AddSamples[1].PeakRSSBytes != 300 || out.AddSamples[1].Round != 1 {
 		t.Fatalf("add samples=%+v", out.AddSamples)
 	}
 	if out.PeakRSSMedianBytes == nil || *out.PeakRSSMedianBytes != 200 {
@@ -381,9 +410,13 @@ func TestCompareSideFromPeakRSS(t *testing.T) {
 
 func TestFormatCompareReport(t *testing.T) {
 	mkSide := func(name string, secs []float64, cold []float64) CompareSide {
-		side := CompareSide{Name: name, ColdSamples: cold, WarmSamples: cold}
-		for _, sec := range secs {
-			side.AddSamples = append(side.AddSamples, CompareSample{Seconds: sec, DFBytes: 100, PeakRSSBytes: 1000})
+		side := CompareSide{Name: name}
+		for i, v := range cold {
+			side.ColdSamples = append(side.ColdSamples, ListSample{Round: i, Seconds: v})
+			side.WarmSamples = append(side.WarmSamples, ListSample{Round: i, Seconds: v})
+		}
+		for i, sec := range secs {
+			side.AddSamples = append(side.AddSamples, CompareSample{Round: i, Seconds: sec, DFBytes: 100, PeakRSSBytes: 1000})
 		}
 		return side
 	}

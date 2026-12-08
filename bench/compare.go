@@ -12,7 +12,6 @@ import (
 	"time"
 )
 
-// PairedEffect is the per-round paired ours/oracle ratio summary for one metric.
 type PairedEffect struct {
 	N        int      `json:"n"`
 	Median   *float64 `json:"median"`
@@ -33,6 +32,7 @@ type CompareRatios struct {
 }
 
 type CompareSample struct {
+	Round        int     `json:"round"`
 	Seconds      float64 `json:"seconds"`
 	DFBytes      int64   `json:"df_bytes"`
 	PeakRSSBytes int64   `json:"peak_rss_bytes"`
@@ -41,6 +41,11 @@ type CompareSample struct {
 	Payload      int64   `json:"payload"`
 	StatusClean  bool    `json:"status_clean"`
 	WorkOK       bool    `json:"work_ok"`
+}
+
+type ListSample struct {
+	Round   int     `json:"round"`
+	Seconds float64 `json:"seconds"`
 }
 
 type compareFixture struct {
@@ -63,8 +68,8 @@ type CompareSide struct {
 	WorkOK             bool            `json:"work_ok"`
 	PeakRSSMedianBytes *int64          `json:"peak_rss_median_bytes"`
 	PeakRSSUnit        string          `json:"peak_rss_unit,omitempty"`
-	ColdSamples        []float64       `json:"cold_samples"`
-	WarmSamples        []float64       `json:"warm_samples"`
+	ColdSamples        []ListSample    `json:"cold_samples"`
+	WarmSamples        []ListSample    `json:"warm_samples"`
 	ListOK             bool            `json:"list_ok"`
 	Error              string          `json:"error,omitempty"`
 }
@@ -170,14 +175,11 @@ func bootstrapMedianCI(ratios []float64) (lo, hi float64) {
 	return percentileOf(boot, 0.025), percentileOf(boot, 0.975)
 }
 
-// pairedEffect computes per-round ours/oracle ratios, their median, a deterministic
-// percentile-bootstrap 95% CI for that median, and wins/ties/losses (ratio <1 is a win).
-// Pairs with a non-positive oracle or a negative ours value are excluded.
 func pairedEffect(ours, oracle []float64) *PairedEffect {
-	n := len(ours)
-	if len(oracle) < n {
-		n = len(oracle)
+	if len(ours) != len(oracle) {
+		return &PairedEffect{}
 	}
+	n := len(ours)
 	ratios := make([]float64, 0, n)
 	eff := &PairedEffect{}
 	for i := 0; i < n; i++ {
@@ -203,6 +205,35 @@ func pairedEffect(ours, oracle []float64) *PairedEffect {
 	lo, hi := bootstrapMedianCI(ratios)
 	eff.Median, eff.CI95Low, eff.CI95High = &med, &lo, &hi
 	return eff
+}
+
+func pairedByRound[T any](ours, oracle []T, round func(T) int, value func(T) float64) *PairedEffect {
+	oracleByRound := make(map[int]T, len(oracle))
+	for _, s := range oracle {
+		if _, dup := oracleByRound[round(s)]; !dup {
+			oracleByRound[round(s)] = s
+		}
+	}
+	oursByRound := make(map[int]T, len(ours))
+	var rounds []int
+	for _, s := range ours {
+		r := round(s)
+		if _, dup := oursByRound[r]; dup {
+			continue
+		}
+		oursByRound[r] = s
+		if _, ok := oracleByRound[r]; ok {
+			rounds = append(rounds, r)
+		}
+	}
+	sort.Ints(rounds)
+	o := make([]float64, len(rounds))
+	x := make([]float64, len(rounds))
+	for i, r := range rounds {
+		o[i] = value(oursByRound[r])
+		x[i] = value(oracleByRound[r])
+	}
+	return pairedEffect(o, x)
 }
 
 func comparePass(r CompareRatios, correctnessOK bool) bool {

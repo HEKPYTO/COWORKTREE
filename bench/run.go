@@ -14,6 +14,7 @@ import (
 )
 
 type RunSample struct {
+	Round        int
 	Seconds      time.Duration
 	DFBytes      int64
 	PeakRSSBytes int64
@@ -114,8 +115,6 @@ func goVersion() string {
 	return runtime.Version()
 }
 
-// runTimedSide runs one timed add and captures child max RSS where the side is a
-// single measured process (native/ours/oracle); copy has no single child, so RSS is 0.
 func runTimedSide(src string, dest string, branch string, side string, ours string, oracle string) measuredRun {
 	switch side {
 	case "native":
@@ -269,6 +268,7 @@ func collectRuns(src string, cfg FixtureConfig, sides []SideResult, ours string,
 			return
 		}
 		sample := verifyRun(src, dest, side, cfg)
+		sample.Round = n
 		sample.Seconds = m.Seconds
 		sample.DFBytes = before - after
 		sample.PeakRSSBytes = m.PeakRSSBytes
