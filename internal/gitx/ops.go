@@ -10,7 +10,7 @@ import (
 )
 
 func (r Repo) ReadTree(ctx context.Context) error {
-	return r.Run(ctx, "read-tree", "HEAD")
+	return r.Run(ctx, "-c", "index.version=2", "read-tree", "HEAD")
 }
 
 func (r Repo) UpdateIndexRefresh(ctx context.Context) error {

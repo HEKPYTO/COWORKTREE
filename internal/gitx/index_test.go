@@ -1,0 +1,310 @@
+package gitx
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+func makePatchFixture(t *testing.T) (string, string, Repo) {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	ctx := context.Background()
+	dir := t.TempDir()
+	runGit(t, dir, "init", "-q")
+	runGit(t, dir, "config", "user.email", "test@example.invalid")
+	runGit(t, dir, "config", "user.name", "Test")
+	if err := os.MkdirAll(filepath.Join(dir, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "tracked.txt"), []byte("tracked\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "sub", "inner.txt"), []byte("inner\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "other.txt"), []byte("other\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" {
+		if err := os.Symlink("tracked.txt", filepath.Join(dir, "link.txt")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runGit(t, dir, "add", "-A")
+	runGit(t, dir, "commit", "-q", "-m", "init")
+	dst := filepath.Join(t.TempDir(), "wt")
+	runGit(t, dir, "worktree", "add", "--no-checkout", "--detach", dst, "HEAD")
+	dstRepo := New(dst)
+	if err := dstRepo.ReadTree(ctx); err != nil {
+		t.Fatal(err)
+	}
+	return dir, dst, dstRepo
+}
+
+func copyInto(t *testing.T, srcRoot, dstRoot, rel string) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(srcRoot, filepath.FromSlash(rel)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(dstRoot, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dst, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func indexVersionOf(t *testing.T, repo Repo) uint32 {
+	t.Helper()
+	path, err := repo.IndexPath(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data) == 0 || len(data) > 11 == false {
+		t.Fatalf("index too small: %d", len(data))
+	}
+	return binary.BigEndian.Uint32(data[4:8])
+}
+func TestPatchIndexStatCleanStatus(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("stat patch unsupported on windows")
+	}
+	ctx := context.Background()
+	src, dst, dstRepo := makePatchFixture(t)
+	if v := indexVersionOf(t, dstRepo); v != 2 {
+		t.Fatalf("index version = %d want 2", v)
+	}
+	copyInto(t, src, dst, "tracked.txt")
+	copyInto(t, src, dst, "sub/inner.txt")
+	qualified := map[string]bool{"tracked.txt": true, "sub/inner.txt": true}
+	if err := dstRepo.PatchIndexStat(ctx, dst, qualified); err != nil {
+		t.Fatal(err)
+	}
+	status := gitStatus(t, dst)
+	if strings.Contains(status, "tracked.txt") {
+		t.Fatalf("patched tracked.txt dirty: %q", status)
+	}
+	if strings.Contains(status, "inner.txt") {
+		t.Fatalf("patched sub/inner.txt dirty: %q", status)
+	}
+	if runtime.GOOS != "windows" {
+		if !strings.Contains(status, "link.txt") {
+			t.Fatalf("unqualified symlink must remain for reset: %q", status)
+		}
+	}
+	if err := dstRepo.ResetHard(ctx); err != nil {
+		t.Fatal(err)
+	}
+	status = gitStatus(t, dst)
+	if strings.TrimSpace(status) != "" {
+		t.Fatalf("status after reset not clean: %q", status)
+	}
+}
+func TestPatchIndexStatCorruptTrailer(t *testing.T) {
+	ctx := context.Background()
+	src, dst, dstRepo := makePatchFixture(t)
+	copyInto(t, src, dst, "tracked.txt")
+	path, err := dstRepo.IndexPath(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data[len(data)-1] = data[len(data)-1] ^ 0xff
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	qualified := map[string]bool{"tracked.txt": true}
+	if err := dstRepo.PatchIndexStat(ctx, dst, qualified); err == nil {
+		t.Fatal("corrupt trailer must fail patch")
+	}
+}
+
+func TestPatchLeavesUnqualifiedEntryUntouched(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("stat patch unsupported on windows")
+	}
+	ctx := context.Background()
+	src, dst, dstRepo := makePatchFixture(t)
+	copyInto(t, src, dst, "tracked.txt")
+	path, err := dstRepo.IndexPath(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	qualified := map[string]bool{"tracked.txt": true}
+	if err := dstRepo.PatchIndexStat(ctx, dst, qualified); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := bytes.Index(before, []byte("other.txt"))
+	if at == -1 || at == 0 {
+		t.Fatalf("other.txt entry not found at %d", at)
+	}
+	start := at - 62
+	if !bytes.Equal(before[start:start+62], after[start:start+62]) {
+		t.Fatal("unqualified other.txt entry changed")
+	}
+	status := gitStatus(t, dst)
+	if !strings.Contains(status, "other.txt") {
+		t.Fatalf("unqualified other.txt must remain deleted: %q", status)
+	}
+}
+func TestPatchIndexStatRejectsV4(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("stat patch unsupported on windows")
+	}
+	ctx := context.Background()
+	src, dst, dstRepo := makePatchFixture(t)
+	copyInto(t, src, dst, "tracked.txt")
+	runGit(t, dst, "update-index", "--index-version", "4")
+	if v := indexVersionOf(t, dstRepo); v != 4 {
+		t.Skipf("git wrote version %d not 4", v)
+	}
+	qualified := map[string]bool{"tracked.txt": true}
+	if err := dstRepo.PatchIndexStat(ctx, dst, qualified); err == nil {
+		t.Fatal("v4 index must fail patch")
+	}
+}
+
+func TestPatchIndexStatRejectsSHA256(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	ctx := context.Background()
+	dir := t.TempDir()
+	c := exec.Command("git", "init", "-q", "--object-format=sha256")
+	c.Dir = dir
+	if out, err := c.CombinedOutput(); err != nil {
+		t.Skipf("sha256 unsupported: %v %s", err, out)
+	}
+	runGit(t, dir, "config", "user.email", "test@example.invalid")
+	runGit(t, dir, "config", "user.name", "Test")
+	if err := os.WriteFile(filepath.Join(dir, "tracked.txt"), []byte("tracked\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, dir, "add", "-A")
+	runGit(t, dir, "commit", "-q", "-m", "init")
+	dst := filepath.Join(t.TempDir(), "wt")
+	runGit(t, dir, "worktree", "add", "--no-checkout", "--detach", dst, "HEAD")
+	dstRepo := New(dst)
+	if err := dstRepo.ReadTree(ctx); err != nil {
+		t.Fatal(err)
+	}
+	copyInto(t, dir, dst, "tracked.txt")
+	format, err := dstRepo.ObjectFormat(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if format != "sha256" {
+		t.Fatalf("object format = %q want sha256", format)
+	}
+	qualified := map[string]bool{"tracked.txt": true}
+	if err := dstRepo.PatchIndexStat(ctx, dst, qualified); err == nil {
+		t.Fatal("sha256 repo must fail patch")
+	}
+}
+
+func TestPatchIndexStatMissingIndex(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	ctx := context.Background()
+	dir := t.TempDir()
+	runGit(t, dir, "init", "-q")
+	runGit(t, dir, "config", "user.email", "test@example.invalid")
+	runGit(t, dir, "config", "user.name", "Test")
+	if err := os.WriteFile(filepath.Join(dir, "tracked.txt"), []byte("tracked\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, dir, "add", "-A")
+	runGit(t, dir, "commit", "-q", "-m", "init")
+	dst := filepath.Join(t.TempDir(), "wt")
+	runGit(t, dir, "worktree", "add", "--no-checkout", "--detach", dst, "HEAD")
+	dstRepo := New(dst)
+	qualified := map[string]bool{"tracked.txt": true}
+	if err := dstRepo.PatchIndexStat(ctx, dst, qualified); err == nil {
+		t.Fatal("missing index must fail patch")
+	}
+}
+func TestIndexProbesAndConfigDefault(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	ctx := context.Background()
+	dir := t.TempDir()
+	runGit(t, dir, "init", "-q")
+	repo := New(dir)
+	format, err := repo.ObjectFormat(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if format != "sha1" {
+		t.Fatalf("object format = %q want sha1", format)
+	}
+	got, err := repo.ConfigBoolOrDefault(ctx, "coworktree.fastIndex", true)
+	if err != nil || !got {
+		t.Fatalf("absent fastIndex default true = %v err %v", got, err)
+	}
+	got, err = repo.ConfigBoolOrDefault(ctx, "coworktree.fastIndex", false)
+	if err != nil || got {
+		t.Fatalf("absent fastIndex default false = %v err %v", got, err)
+	}
+	runGit(t, dir, "config", "coworktree.fastIndex", "false")
+	got, err = repo.ConfigBoolOrDefault(ctx, "coworktree.fastIndex", true)
+	if err != nil || got {
+		t.Fatalf("false fastIndex = %v err %v", got, err)
+	}
+	runGit(t, dir, "config", "coworktree.fastIndex", "maybe")
+	if _, err := repo.ConfigBoolOrDefault(ctx, "coworktree.fastIndex", true); err == nil {
+		t.Fatal("invalid fastIndex must error")
+	}
+	runGit(t, dir, "config", "coworktree.fastIndex", "true")
+	if err := os.WriteFile(filepath.Join(dir, "tracked.txt"), []byte("tracked\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, dir, "add", "-A")
+	path, err := repo.IndexPath(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !filepath.IsAbs(path) {
+		t.Fatalf("index path not absolute: %q", path)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("index path missing: %v", err)
+	}
+}
+func gitStatus(t *testing.T, dir string) string {
+	t.Helper()
+	c := exec.Command("git", "status", "--porcelain")
+	c.Dir = dir
+	out, err := c.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git status: %v\n%s", err, out)
+	}
+	return string(out)
+}

@@ -37,6 +37,10 @@ func TestParseAddValid(t *testing.T) {
 	if !ok || !req.Strict {
 		t.Fatalf("strict req = %+v ok=%v", req, ok)
 	}
+	req, ok = parseAdd([]string{"--no-fast-index", "wt-path"})
+	if !ok || req.FastIndex == nil || *req.FastIndex {
+		t.Fatalf("no-fast-index req = %+v ok=%v", req, ok)
+	}
 }
 
 func TestParseAddPassthroughCases(t *testing.T) {
