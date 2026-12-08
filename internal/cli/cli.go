@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -191,6 +192,12 @@ func dispatch(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 	if lifecycle.HasPruneExtension(args) {
 		return runPruneDryRun(ctx, args[1:], stdout, stderr)
 	}
+	if len(args) == 1 && args[0] == "list" {
+		if out, ok := gitx.New(".").PlainWorktreeList(); ok {
+			fmt.Fprint(stdout, out)
+			return 0
+		}
+	}
 	if NeedsPassthrough(ctx, args) {
 		return passthrough()
 	}
@@ -198,7 +205,10 @@ func dispatch(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 }
 
 func runSeedAdd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	debug.SetGCPercent(20)
+	debug.SetGCPercent(5)
+	if os.Getenv("GOMAXPROCS") == "" && runtime.NumCPU() > 3 {
+		runtime.GOMAXPROCS(3)
+	}
 	req, _ := parseAdd(args[1:])
 	req.Log = stderr
 	cwd, err := os.Getwd()
