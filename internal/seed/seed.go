@@ -211,7 +211,11 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 	srcRepo := gitx.New(srcRoot)
 	strict := req.Strict
 	if !strict {
-		if v, _ := srcRepo.ConfigBool(ctx, "coworktree.strict"); v {
+		v, cerr := srcRepo.ConfigBool(ctx, "coworktree.strict")
+		if cerr != nil {
+			return Result{Mode: engine.Refused}, fmt.Errorf("coworktree.strict: %w", cerr)
+		}
+		if v {
 			strict = true
 		}
 	}

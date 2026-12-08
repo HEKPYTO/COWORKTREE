@@ -187,6 +187,21 @@ func TestConfigBool(t *testing.T) {
 	if err != nil || !got {
 		t.Fatalf("true strict = %v err %v", got, err)
 	}
+	runGit(t, dir, "config", "coworktree.strict", "1")
+	got, err = repo.ConfigBool(ctx, "coworktree.strict")
+	if err != nil || !got {
+		t.Fatalf("one strict = %v err %v", got, err)
+	}
+	runGit(t, dir, "config", "coworktree.strict", "false")
+	got, err = repo.ConfigBool(ctx, "coworktree.strict")
+	if err != nil || got {
+		t.Fatalf("false strict = %v err %v", got, err)
+	}
+	runGit(t, dir, "config", "coworktree.strict", "maybe")
+	got, err = repo.ConfigBool(ctx, "coworktree.strict")
+	if err == nil {
+		t.Fatalf("invalid strict = %v want error", got)
+	}
 }
 
 func TestWorktreeAddDashPath(t *testing.T) {
