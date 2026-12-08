@@ -540,6 +540,9 @@ func qualifyDirClone(ctx context.Context, eng engine.Engine, sourceRoot, top str
 	}
 	return true, files, total, hard, nil
 }
+
+var cloneDirModeFn = engine.CloneDirMode
+
 func tryDirClone(ctx context.Context, eng engine.Engine, sourceRoot, stagedTop, top string, rels []string, groups map[string]string, groupModes map[string]engine.Mode) (topResult, bool, error) {
 	res := topResult{mode: engine.Reflinked}
 	if !engine.SupportsDirClone(eng) {
@@ -553,12 +556,16 @@ func tryDirClone(ctx context.Context, eng engine.Engine, sourceRoot, stagedTop, 
 		return res, false, nil
 	}
 	srcTop := filepath.Join(sourceRoot, filepath.FromSlash(top))
-	mode, err := engine.CloneDirMode(eng, srcTop, stagedTop)
+	mode, err := cloneDirModeFn(eng, srcTop, stagedTop)
 	if err != nil {
 		_ = os.RemoveAll(stagedTop)
 		return res, false, nil
 	}
 	res.mode = mode
+	if !verifyStagedTree(stagedTop, top, rels) {
+		_ = os.RemoveAll(stagedTop)
+		return res, false, nil
+	}
 	for _, members := range hard {
 		sort.Strings(members)
 		firstDst := stagedJoin(stagedTop, top, members[0])
@@ -582,4 +589,56 @@ func tryDirClone(ctx context.Context, eng engine.Engine, sourceRoot, stagedTop, 
 	res.files = files
 	res.bytes = total
 	return res, true, nil
+}
+func verifyStagedTree(stagedTop, top string, rels []string) bool {
+	expectedFiles := make(map[string]bool, len(rels))
+	expectedDirs := map[string]bool{top: true}
+	for _, rel := range rels {
+		expectedFiles[rel] = true
+		parentDirs(rel, top, expectedDirs)
+	}
+	seenFiles := 0
+	seenDirs := 0
+	walkErr := filepath.WalkDir(stagedTop, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return errDirCloneDisqualified
+		}
+		rel, rerr := filepath.Rel(stagedTop, path)
+		if rerr != nil {
+			return errDirCloneDisqualified
+		}
+		slash := filepath.ToSlash(rel)
+		full := top
+		if slash != "." {
+			full = top + "/" + slash
+		}
+		if d.IsDir() {
+			if !expectedDirs[full] {
+				return errDirCloneDisqualified
+			}
+			seenDirs++
+			return nil
+		}
+		info, ierr := d.Info()
+		if ierr != nil {
+			return errDirCloneDisqualified
+		}
+		if !info.Mode().IsRegular() {
+			if info.Mode()&fs.ModeSymlink == 0 {
+				return errDirCloneDisqualified
+			}
+		}
+		if !expectedFiles[full] {
+			return errDirCloneDisqualified
+		}
+		seenFiles++
+		return nil
+	})
+	if walkErr != nil {
+		return false
+	}
+	if seenFiles != len(expectedFiles) {
+		return false
+	}
+	return seenDirs == len(expectedDirs)
 }

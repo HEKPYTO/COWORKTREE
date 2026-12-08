@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"coworktree/internal/engine"
 	"coworktree/internal/gitx"
 )
 
@@ -705,4 +706,73 @@ func TestPlaceCrossTopHardlinkGroup(t *testing.T) {
 	if got := readDest(t, filepath.Join(src, "payloadA", "one.dat")); got != "shared\n" {
 		t.Fatalf("source mutated: %q", got)
 	}
+}
+func stubDirCloneRace(t *testing.T, fn func(src string)) {
+	t.Helper()
+	orig := cloneDirModeFn
+	cloneDirModeFn = func(e engine.Engine, src, dst string) (engine.Mode, error) {
+		fn(src)
+		return orig(e, src, dst)
+	}
+	t.Cleanup(func() { cloneDirModeFn = orig })
+}
+
+func TestPlaceDirCloneRaceCreateUnselected(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("directory clone is darwin only")
+	}
+	src := filepath.Join(t.TempDir(), "src")
+	dst := filepath.Join(t.TempDir(), "dst")
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	initRepo(t, src)
+	writeFile(t, filepath.Join(src, ".gitignore"), "payload/\n")
+	writeFile(t, filepath.Join(src, ".worktreeinclude"), "payload/selected.dat\n")
+	writeFile(t, filepath.Join(src, "tracked.txt"), "tracked\n")
+	commitAll(t, src)
+	writeFile(t, filepath.Join(src, "payload", "selected.dat"), "selected\n")
+	stubDirCloneRace(t, func(cloneSrc string) {
+		_ = os.WriteFile(filepath.Join(cloneSrc, "unselected.dat"), []byte("race\n"), 0o644)
+	})
+	var log bytes.Buffer
+	if _, err := place(t, src, dst, false, &log); err != nil {
+		t.Fatal(err)
+	}
+	if got := readDest(t, filepath.Join(dst, "payload", "selected.dat")); got != "selected\n" {
+		t.Fatalf("selected = %q", got)
+	}
+	assertAbsent(t, filepath.Join(dst, "payload", "unselected.dat"))
+	assertNoStaging(t, dst)
+}
+
+func TestPlaceDirCloneRaceDeletedSelected(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("directory clone is darwin only")
+	}
+	src := filepath.Join(t.TempDir(), "src")
+	dst := filepath.Join(t.TempDir(), "dst")
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	initRepo(t, src)
+	writeFile(t, filepath.Join(src, ".gitignore"), "payload/\n")
+	writeFile(t, filepath.Join(src, ".worktreeinclude"), "payload/\n")
+	writeFile(t, filepath.Join(src, "tracked.txt"), "tracked\n")
+	commitAll(t, src)
+	writeFile(t, filepath.Join(src, "payload", "a.dat"), "aaa\n")
+	writeFile(t, filepath.Join(src, "payload", "b.dat"), "bbb\n")
+	stubDirCloneRace(t, func(cloneSrc string) {
+		_ = os.Remove(filepath.Join(cloneSrc, "b.dat"))
+	})
+	var log bytes.Buffer
+	res, err := place(t, src, dst, false, &log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Files != 0 {
+		t.Fatalf("files = %d want 0 after race fallback failure", res.Files)
+	}
+	assertAbsent(t, filepath.Join(dst, "payload", "a.dat"))
+	assertNoStaging(t, dst)
 }
