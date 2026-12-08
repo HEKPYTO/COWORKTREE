@@ -64,6 +64,8 @@ _git_coworktree "$@"
 `
 
 const fishCompletion = `complete -c git-coworktree -f
+# Install in fish completions/ for direct git-coworktree completion.
+# Also source from conf.d or config.fish so git coworktree dispatch rules load at startup.
 function __git_coworktree_tokens
     set -l tokens (commandline -poc)
     test "$tokens[1]" = git; and test "$tokens[2]" = coworktree
