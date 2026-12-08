@@ -256,3 +256,27 @@ func TestDiffBranchesKnownBeforeSet(t *testing.T) {
 		t.Fatalf("created = %v want [newbr]", got)
 	}
 }
+
+func TestAddUnlockFailureIsFatal(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("hook script requires unix")
+	}
+	repo := makeRepo(t)
+	dst := filepath.Join(t.TempDir(), "wt-unlockfail")
+	hookPath := filepath.Join(repo, ".git", "hooks", "post-checkout")
+	writeFile(t, hookPath, "#!/bin/sh\ngit worktree unlock \"$PWD\"\n")
+	if err := os.Chmod(hookPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Add(context.Background(), repo, Request{Path: dst, Branch: "unlockbr"})
+	if err == nil {
+		t.Fatal("expected unlock failure to be fatal")
+	}
+	if _, serr := os.Stat(dst); serr == nil {
+		t.Fatal("destination directory left behind")
+	}
+	out := runGit(t, repo, "branch", "--list", "unlockbr")
+	if strings.TrimSpace(out) != "" {
+		t.Fatalf("branch left behind: %q", out)
+	}
+}

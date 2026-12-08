@@ -236,8 +236,11 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 		return fatal(fmt.Errorf("post-checkout hook: %w", err))
 	}
 	uctx, ucancel := freshCtx(ctx)
-	_ = dstRepo.WorktreeUnlock(uctx, dstAbs)
+	unlockErr := dstRepo.WorktreeUnlock(uctx, dstAbs)
 	ucancel()
+	if unlockErr != nil {
+		return fatal(fmt.Errorf("unlock: %w", unlockErr))
+	}
 	after := freeBytes(dstAbs)
 	return Result{Mode: stats.Mode, Files: stats.Files, Apparent: stats.Bytes, DiskBefore: before, DiskAfter: after}, nil
 }
