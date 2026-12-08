@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -172,20 +173,37 @@ func verifyRun(src string, dest string, side string, cfg FixtureConfig) RunSampl
 	sample.StatusClean = err == nil && len(strings.TrimSpace(string(out))) == 0
 	ok := sample.StatusClean && sample.Tracked == int64(cfg.Tracked)
 	ok = ok && sample.Payload == expectedPayloadFor(side, cfg)
-	if cfg.Tracked > 0 && cfg.TrackedBytes > 0 {
-		ok = ok && hashEqual(
-			filepath.Join(src, "src", "tracked_0000.bin"),
-			filepath.Join(dest, "src", "tracked_0000.bin"),
-		)
+	if cfg.Tracked > 0 {
+		ok = ok && hashTreeEqual(filepath.Join(src, "src"), filepath.Join(dest, "src"))
 	}
-	if expectedPayloadFor(side, cfg) > 0 && cfg.Payload > 0 && cfg.PayloadBytes > 0 {
-		ok = ok && hashEqual(
-			filepath.Join(src, "node_modules", "pkg", "f00000.dat"),
-			filepath.Join(dest, "node_modules", "pkg", "f00000.dat"),
-		)
+	if expectedPayloadFor(side, cfg) > 0 {
+		ok = ok && hashTreeEqual(filepath.Join(src, "node_modules"), filepath.Join(dest, "node_modules"))
 	}
 	sample.WorkOK = ok
 	return sample
+}
+func hashTreeEqual(srcDir, dstDir string) bool {
+	equal := true
+	err := filepath.WalkDir(srcDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			equal = false
+			return err
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		rel, rerr := filepath.Rel(srcDir, path)
+		if rerr != nil {
+			equal = false
+			return rerr
+		}
+		if !hashEqual(path, filepath.Join(dstDir, rel)) {
+			equal = false
+			return fmt.Errorf("hash mismatch at %s", rel)
+		}
+		return nil
+	})
+	return equal && err == nil
 }
 
 func collectRuns(src string, cfg FixtureConfig, sides []SideResult, ours string, oracle string, warmup int, runs int, tmpRoot string) []SideResult {

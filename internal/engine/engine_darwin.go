@@ -38,6 +38,13 @@ func (e darwinEngine) CloneFile(src, dst string, perm fs.FileMode) error {
 func (e darwinEngine) CloneDirQualified(srcRoot, dstRoot string, rels []string) (Stats, error) {
 	return cloneQualified(e, srcRoot, dstRoot, rels)
 }
+func (darwinEngine) cloneDirMode(src, dst string) (Mode, error) {
+	if err := unix.Clonefile(src, dst, unix.CLONE_NOFOLLOW); err != nil {
+		_ = os.RemoveAll(dst)
+		return FullCopy, err
+	}
+	return Reflinked, nil
+}
 
 func (e darwinEngine) cloneFileMode(src, dst string, perm fs.FileMode) (Mode, error) {
 	info, err := os.Lstat(src)

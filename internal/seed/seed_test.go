@@ -597,3 +597,222 @@ func TestAddInvalidStrictConfigRefuses(t *testing.T) {
 		t.Fatal("invalid config refusal left destination behind")
 	}
 }
+func TestAddMutationIsolation(t *testing.T) {
+	repo := makeRepo(t)
+	dst := filepath.Join(t.TempDir(), "wt")
+	if _, err := Add(context.Background(), repo, Request{Path: dst, Branch: "mutiso"}); err != nil {
+		t.Fatal(err)
+	}
+	status := runGit(t, dst, "status", "--porcelain")
+	if strings.TrimSpace(status) != "" {
+		t.Fatalf("status not clean: %q", status)
+	}
+	if err := os.WriteFile(filepath.Join(dst, "tracked.txt"), []byte("mutated\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	back, err := os.ReadFile(filepath.Join(repo, "tracked.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(back) != "tracked\n" {
+		t.Fatalf("source mutated through destination: %q", back)
+	}
+	if err := os.WriteFile(filepath.Join(dst, "a.bin"), []byte("changed-a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" {
+		bdata, err := os.ReadFile(filepath.Join(dst, "b.bin"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(bdata) != "changed-a\n" {
+			t.Fatalf("hardlink twin in destination not linked: %q", bdata)
+		}
+	}
+	sdata, err := os.ReadFile(filepath.Join(repo, "a.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(sdata) != "shared-data\n" {
+		t.Fatalf("source hardlink mutated: %q", sdata)
+	}
+}
+func TestAddFastIndexDisabled(t *testing.T) {
+	repo := makeRepo(t)
+	runGit(t, repo, "config", "coworktree.fastIndex", "false")
+	dst := filepath.Join(t.TempDir(), "wt")
+	if _, err := Add(context.Background(), repo, Request{Path: dst, Branch: "nofastcfg"}); err != nil {
+		t.Fatal(err)
+	}
+	status := runGit(t, dst, "status", "--porcelain")
+	if strings.TrimSpace(status) != "" {
+		t.Fatalf("status not clean with config disabled: %q", status)
+	}
+	off := false
+	dst2 := filepath.Join(t.TempDir(), "wt2")
+	if _, err := Add(context.Background(), repo, Request{Path: dst2, Branch: "nofastflag", FastIndex: &off}); err != nil {
+		t.Fatal(err)
+	}
+	status = runGit(t, dst2, "status", "--porcelain")
+	if strings.TrimSpace(status) != "" {
+		t.Fatalf("status not clean with flag disabled: %q", status)
+	}
+}
+
+func TestAddProbeFailureStatusClean(t *testing.T) {
+	repo := makeRepo(t)
+	dst := filepath.Join(t.TempDir(), "wt")
+	failProbe(t)
+	if _, err := Add(context.Background(), repo, Request{Path: dst, Branch: "fullcopybr"}); err != nil {
+		t.Fatal(err)
+	}
+	status := runGit(t, dst, "status", "--porcelain")
+	if strings.TrimSpace(status) != "" {
+		t.Fatalf("full copy status not clean: %q", status)
+	}
+}
+func TestAddSHA256RepoClean(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	dir := t.TempDir()
+	c := exec.Command("git", "init", "-q", "--object-format=sha256")
+	c.Dir = dir
+	if out, err := c.CombinedOutput(); err != nil {
+		t.Skipf("sha256 unsupported: %v %s", err, out)
+	}
+	runGit(t, dir, "config", "user.email", "test@example.invalid")
+	runGit(t, dir, "config", "user.name", "Test")
+	writeFile(t, filepath.Join(dir, "tracked.txt"), "tracked\n")
+	runGit(t, dir, "add", "-A")
+	runGit(t, dir, "commit", "-q", "-m", "init")
+	dst := filepath.Join(t.TempDir(), "wt")
+	if _, err := Add(context.Background(), dir, Request{Path: dst, Branch: "sha256br"}); err != nil {
+		t.Fatal(err)
+	}
+	status := runGit(t, dst, "status", "--porcelain")
+	if strings.TrimSpace(status) != "" {
+		t.Fatalf("sha256 status not clean: %q", status)
+	}
+	data, err := os.ReadFile(filepath.Join(dst, "tracked.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "tracked\n" {
+		t.Fatalf("sha256 tracked = %q", data)
+	}
+}
+func TestAddFastIndexExecutes(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fast index unsupported on windows")
+	}
+	repo := makeRepo(t)
+	dst := filepath.Join(t.TempDir(), "wt")
+	var log bytes.Buffer
+	res, err := Add(context.Background(), repo, Request{Path: dst, Branch: "fastbr", Log: &log})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.fastIndexed {
+		t.Fatalf("fast index path did not execute, log=%q", log.String())
+	}
+	status := runGit(t, dst, "status", "--porcelain")
+	if strings.TrimSpace(status) != "" {
+		t.Fatalf("status not clean: %q", status)
+	}
+}
+
+func TestAddFastIndexWrongBytesFallsBack(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fast index unsupported on windows")
+	}
+	repo := makeRepo(t)
+	orig := afterClone
+	afterClone = func(dst string) {
+		_ = os.WriteFile(filepath.Join(dst, "tracked.txt"), []byte("wrong-bytes\n"), 0o644)
+		_ = os.Remove(filepath.Join(dst, "exec.sh"))
+	}
+	t.Cleanup(func() { afterClone = orig })
+	dst := filepath.Join(t.TempDir(), "wt")
+	res, err := Add(context.Background(), repo, Request{Path: dst, Branch: "wrongbr"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.fastIndexed {
+		t.Fatal("fast index must not be trusted with wrong bytes")
+	}
+	data, err := os.ReadFile(filepath.Join(dst, "tracked.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "tracked\n" {
+		t.Fatalf("reset did not restore HEAD content: %q", data)
+	}
+	execData, err := os.ReadFile(filepath.Join(dst, "exec.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(execData) != "#!/bin/sh\necho hi\n" {
+		t.Fatalf("missing cloned file not restored: %q", execData)
+	}
+	status := runGit(t, dst, "status", "--porcelain")
+	if strings.TrimSpace(status) != "" {
+		t.Fatalf("status not clean after fallback: %q", status)
+	}
+}
+
+func TestAddCloneErrorDisablesFastIndex(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fast index unsupported on windows")
+	}
+	repo := makeRepo(t)
+	orig := cloneDirQualifiedFn
+	cloneDirQualifiedFn = func(eng engine.Engine, srcRoot, dstRoot string, rels []string) (engine.Stats, error) {
+		stats, _ := eng.CloneDirQualified(srcRoot, dstRoot, rels)
+		return stats, errors.New("injected clone failure")
+	}
+	t.Cleanup(func() { cloneDirQualifiedFn = orig })
+	dst := filepath.Join(t.TempDir(), "wt")
+	res, err := Add(context.Background(), repo, Request{Path: dst, Branch: "cloneerrbr"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.fastIndexed {
+		t.Fatal("fast index must stay off after clone error")
+	}
+	status := runGit(t, dst, "status", "--porcelain")
+	if strings.TrimSpace(status) != "" {
+		t.Fatalf("status not clean: %q", status)
+	}
+}
+func TestAddFastIndexSkipsConversionConfig(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fast index unsupported on windows")
+	}
+	for _, tc := range []struct{ key, val, branch string }{
+		{"core.autocrlf", "true", "autocrlfbr"},
+		{"core.eol", "crlf", "eolbr"},
+	} {
+		repo := makeRepo(t)
+		runGit(t, repo, "config", tc.key, tc.val)
+		dst := filepath.Join(t.TempDir(), "wt")
+		res, err := Add(context.Background(), repo, Request{Path: dst, Branch: tc.branch})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.fastIndexed {
+			t.Fatalf("fast index must stay off with %s=%s", tc.key, tc.val)
+		}
+		status := runGit(t, dst, "status", "--porcelain")
+		if strings.TrimSpace(status) != "" {
+			t.Fatalf("status not clean with %s=%s: %q", tc.key, tc.val, status)
+		}
+		data, err := os.ReadFile(filepath.Join(dst, "tracked.txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(data), "tracked") {
+			t.Fatalf("tracked content wrong with %s=%s: %q", tc.key, tc.val, data)
+		}
+	}
+}

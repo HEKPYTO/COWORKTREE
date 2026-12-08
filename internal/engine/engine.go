@@ -65,6 +65,22 @@ func HardlinkID(e Engine, src string, info fs.FileInfo) (string, uint64, bool) {
 	return ops.hardlinkID(src, info)
 }
 
+type dirCloneOps interface {
+	cloneDirMode(src, dst string) (Mode, error)
+}
+
+func CloneDirMode(e Engine, src, dst string) (Mode, error) {
+	ops, ok := e.(dirCloneOps)
+	if !ok {
+		return FullCopy, fmt.Errorf("engine without directory clone")
+	}
+	return ops.cloneDirMode(src, dst)
+}
+func SupportsDirClone(e Engine) bool {
+	_, ok := e.(dirCloneOps)
+	return ok
+}
+
 func cleanPerm(perm fs.FileMode) fs.FileMode {
 	return perm & (fs.ModePerm | fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky)
 }

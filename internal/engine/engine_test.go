@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -155,5 +156,21 @@ func TestCloneDirQualifiedHardlinkFirstCloneFails(t *testing.T) {
 	}
 	if string(data) != "shared\n" {
 		t.Fatalf("b.txt content = %q", data)
+	}
+}
+
+type bareEngine struct{}
+
+func (bareEngine) Probe(dst string) error { return nil }
+
+func (bareEngine) CloneFile(src, dst string, perm fs.FileMode) error { return nil }
+
+func (bareEngine) CloneDirQualified(srcRoot, dstRoot string, rels []string) (Stats, error) {
+	return Stats{}, nil
+}
+
+func TestCloneDirModeUnsupportedEngine(t *testing.T) {
+	if _, err := CloneDirMode(bareEngine{}, "a", "b"); err == nil {
+		t.Fatal("engine without directory clone must fail")
 	}
 }

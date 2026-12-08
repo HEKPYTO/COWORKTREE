@@ -10,7 +10,7 @@ import (
 )
 
 func (r Repo) ReadTree(ctx context.Context) error {
-	return r.Run(ctx, "read-tree", "HEAD")
+	return r.Run(ctx, "-c", "index.version=2", "read-tree", "HEAD")
 }
 
 func (r Repo) UpdateIndexRefresh(ctx context.Context) error {
@@ -38,6 +38,17 @@ func (r Repo) ConfigBool(ctx context.Context, key string) (bool, error) {
 		return false, err
 	}
 	return strings.TrimSpace(string(out)) == "true", nil
+}
+func (r Repo) ConfigString(ctx context.Context, key string) (string, error) {
+	out, err := r.Output(ctx, "config", "--get", key)
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 && strings.TrimSpace(string(out)) == "" {
+			return "", nil
+		}
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
 }
 
 func (r Repo) ResetHard(ctx context.Context) error {

@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -24,6 +25,7 @@ type Request struct {
 	Detach      bool
 	Force       bool
 	Strict      bool
+	FastIndex   *bool
 	Log         io.Writer
 }
 
@@ -35,11 +37,54 @@ type Result struct {
 	PayloadApparent int64
 	DiskBefore      uint64
 	DiskAfter       uint64
+	fastIndexed     bool
+}
+
+func resolveFastIndex(ctx context.Context, repo gitx.Repo, req Request, logw io.Writer) bool {
+	if req.FastIndex != nil {
+		return *req.FastIndex
+	}
+	if v := os.Getenv("COWORKTREE_FAST_INDEX"); v != "" {
+		switch strings.ToLower(strings.TrimSpace(v)) {
+		case "1", "true", "yes", "on":
+			return true
+		case "0", "false", "no", "off":
+			return false
+		}
+		fmt.Fprintf(logw, "coworktree: fast index: invalid COWORKTREE_FAST_INDEX %q\n", v)
+		return true
+	}
+	v, err := repo.ConfigBoolOrDefault(ctx, "coworktree.fastIndex", true)
+	if err != nil {
+		fmt.Fprintf(logw, "coworktree: fast index: %v\n", err)
+		return true
+	}
+	return v
+}
+func conversionRewrites(ctx context.Context, repo gitx.Repo) bool {
+	ac, err := repo.ConfigString(ctx, "core.autocrlf")
+	if err != nil {
+		return true
+	}
+	v := strings.ToLower(strings.TrimSpace(ac))
+	if v != "" && v != "false" && v != "no" && v != "off" && v != "0" {
+		return true
+	}
+	eol, err := repo.ConfigString(ctx, "core.eol")
+	if err != nil {
+		return true
+	}
+	return strings.ToLower(strings.TrimSpace(eol)) == "crlf"
 }
 
 var probeDestination = func(eng engine.Engine, dst string) error {
 	return eng.Probe(dst)
 }
+var cloneDirQualifiedFn = func(eng engine.Engine, srcRoot, dstRoot string, rels []string) (engine.Stats, error) {
+	return eng.CloneDirQualified(srcRoot, dstRoot, rels)
+}
+
+var afterClone = func(dst string) {}
 
 func isBlocked(rel string, files map[string]bool, dirs map[string]bool) bool {
 	if files[rel] {
@@ -221,12 +266,50 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 		}
 	}
 	rels = qualified
-	stats, cerr := eng.CloneDirQualified(srcRoot, dstAbs, rels)
+	stats, cerr := cloneDirQualifiedFn(eng, srcRoot, dstAbs, rels)
 	if cerr != nil {
 		fmt.Fprintf(logw, "coworktree: seed clone: %v\n", cerr)
 	}
-	if err := dstRepo.UpdateIndexRefresh(ctx); err != nil {
-		fmt.Fprintf(logw, "coworktree: refresh: %v\n", err)
+	afterClone(dstAbs)
+	qualifiedSet := make(map[string]bool, len(rels))
+	for _, rel := range rels {
+		qualifiedSet[rel] = true
+	}
+	fastIndex := resolveFastIndex(ctx, srcRepo, req, logw)
+	if runtime.GOOS == "windows" {
+		fastIndex = false
+	}
+	if cerr != nil {
+		fastIndex = false
+	}
+	if fastIndex {
+		if conversionRewrites(ctx, srcRepo) {
+			fastIndex = false
+		}
+	}
+	refreshed := false
+	fastUsed := false
+	var mismatched []string
+	if fastIndex {
+		if err := dstRepo.PatchIndexStat(ctx, dstAbs, qualifiedSet); err != nil {
+			fmt.Fprintf(logw, "coworktree: fast index: %v\n", err)
+		} else if mm, verr := dstRepo.VerifyIndexHashes(ctx, dstAbs, qualifiedSet); verr != nil {
+			fmt.Fprintf(logw, "coworktree: fast index verify: %v\n", verr)
+		} else if len(mm) != 0 {
+			mismatched = mm
+			fmt.Fprintf(logw, "coworktree: fast index verify: %d entries differ\n", len(mm))
+		} else {
+			refreshed = true
+			fastUsed = true
+		}
+	}
+	if !refreshed {
+		if err := dstRepo.UpdateIndexRefresh(ctx); err != nil {
+			fmt.Fprintf(logw, "coworktree: refresh: %v\n", err)
+		}
+	}
+	for _, rel := range mismatched {
+		_ = os.Remove(filepath.Join(dstAbs, filepath.FromSlash(rel)))
 	}
 	if err := dstRepo.ResetHard(ctx); err != nil {
 		return fatal(fmt.Errorf("reset: %w", err))
@@ -260,5 +343,5 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 		}
 	}
 	after := freeBytes(dstAbs)
-	return Result{Mode: mode, Files: stats.Files, PayloadFiles: payloadRes.Files, Apparent: stats.Bytes, PayloadApparent: payloadRes.Bytes, DiskBefore: before, DiskAfter: after}, nil
+	return Result{Mode: mode, Files: stats.Files, PayloadFiles: payloadRes.Files, Apparent: stats.Bytes, PayloadApparent: payloadRes.Bytes, DiskBefore: before, DiskAfter: after, fastIndexed: fastUsed}, nil
 }
