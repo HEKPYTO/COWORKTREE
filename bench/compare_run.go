@@ -9,29 +9,22 @@ import (
 	"time"
 )
 
-func ratioOfPtrs(ours, oracle *float64) *float64 {
-	if ours == nil || oracle == nil {
-		return nil
-	}
-	return ratioPtr(*ours, *oracle)
+func pairedFromSamples(ours, oracle CompareSide, pick func(CompareSample) float64) *PairedEffect {
+	return pairedByRound(ours.AddSamples, oracle.AddSamples, func(s CompareSample) int { return s.Round }, pick)
 }
 
-func clampedDF(p *int64) *int64 {
-	if p == nil {
+func pairedListSamples(ours, oracle CompareSide, pick func(CompareSide) []ListSample) *PairedEffect {
+	if !ours.ListOK || !oracle.ListOK {
 		return nil
 	}
-	v := *p
+	return pairedByRound(pick(ours), pick(oracle), func(s ListSample) int { return s.Round }, func(s ListSample) float64 { return s.Seconds })
+}
+
+func clampedDFBytes(v int64) float64 {
 	if 0 > v {
-		v = 0
+		return 0
 	}
-	return &v
-}
-
-func ratioOfIntPtrs(ours, oracle *int64) *float64 {
-	if ours == nil || oracle == nil {
-		return nil
-	}
-	return ratioPtr(float64(*ours), float64(*oracle))
+	return float64(v)
 }
 
 func finishCompare(rep *CompareReport, jsonPath string) int {
@@ -73,14 +66,25 @@ func finishCompare(rep *CompareReport, jsonPath string) int {
 func compareSideFrom(name, binPath string, s SideResult) CompareSide {
 	out := CompareSide{Name: name, Binary: s.Binary, BinarySHA256: sha256Hex(binPath), Errors: s.Errors}
 	for _, sm := range s.Samples {
-		out.AddSamples = append(out.AddSamples, CompareSample{Seconds: secondsFloat(sm.Seconds), DFBytes: sm.DFBytes, Tracked: sm.Tracked, Payload: sm.Payload, StatusClean: sm.StatusClean, WorkOK: sm.WorkOK})
+		out.AddSamples = append(out.AddSamples, CompareSample{Round: sm.Round, Seconds: secondsFloat(sm.Seconds), DFBytes: sm.DFBytes, PeakRSSBytes: sm.PeakRSSBytes, PeakRSSRaw: sm.PeakRSSRaw, Tracked: sm.Tracked, Payload: sm.Payload, StatusClean: sm.StatusClean, WorkOK: sm.WorkOK})
+		if sm.PeakRSSUnit != "" {
+			out.PeakRSSUnit = sm.PeakRSSUnit
+		}
 	}
 	if d, ok := medianDuration(s.Samples); ok {
 		f := secondsFloat(d)
-		out.AddMedianSeconds = &f
+		out.AddMedianSeconds = new(f)
 	}
 	if v, ok := medianDF(s.Samples); ok {
-		out.AddMedianDFBytes = &v
+		out.AddMedianDFBytes = new(v)
+	}
+	rssVals := make([]float64, len(s.Samples))
+	for i, sm := range s.Samples {
+		rssVals[i] = float64(sm.PeakRSSBytes)
+	}
+	if len(rssVals) > 0 {
+		med := int64(medianFloats(rssVals))
+		out.PeakRSSMedianBytes = new(med)
 	}
 	out.StatusClean = allStatusClean(s.Samples)
 	out.WorkOK = len(s.Samples) > 0
@@ -95,7 +99,7 @@ func compareSideFrom(name, binPath string, s SideResult) CompareSide {
 func runCompare(cfg FixtureConfig, runs, warmup int, oursPath, oraclePath, jsonPath string) int {
 	hostname, _ := os.Hostname()
 	rep := CompareReport{
-		Schema:        "coworktree-compare/v1",
+		Schema:        "coworktree-compare/v2",
 		GeneratedAt:   time.Now().UTC().Format(time.RFC3339),
 		Hostname:      hostname,
 		OS:            runtime.GOOS + "/" + runtime.GOARCH,
@@ -143,89 +147,88 @@ func runCompareCollected(rep *CompareReport, src string, cfg FixtureConfig, runs
 	for _, s := range collected {
 		rep.Sides = append(rep.Sides, compareSideFrom(s.Name, bins[s.Name], s))
 	}
-	for i := range rep.Sides {
-		name := rep.Sides[i].Name
-		dest := filepath.Join(tmpRoot, "rss-"+name)
-		branch := "compare-rss-" + name
-		m := runMeasured(src, bins[name], "add", "-b", branch, dest)
-		sec := secondsFloat(m.Seconds)
-		rep.Sides[i].PeakRSSRunSeconds = &sec
-		rep.Sides[i].PeakRSSUnit = m.PeakRSSUnit
-		if m.Err != nil {
-			rep.Sides[i].Error = fmt.Sprintf("peak rss add: %v", m.Err)
-		} else {
-			raw := m.PeakRSSRaw
-			byt := m.PeakRSSBytes
-			rep.Sides[i].PeakRSSRaw = &raw
-			rep.Sides[i].PeakRSSBytes = &byt
-			rep.Sides[i].PeakRSSWorkOK = verifyRun(src, dest, name, cfg).WorkOK
-		}
-		cleanupWorktree(src, dest, branch)
-	}
-	collectListTimes(rep, cfg, bins, tmpRoot)
+	collectListTimes(rep, cfg, bins, tmpRoot, runs)
 	if len(rep.Sides) == 2 {
 		o, x := rep.Sides[0], rep.Sides[1]
-		rep.Ratios.AddWall = ratioOfPtrs(o.AddMedianSeconds, x.AddMedianSeconds)
-		rep.Ratios.Disk = ratioOfIntPtrs(clampedDF(o.AddMedianDFBytes), clampedDF(x.AddMedianDFBytes))
-		rep.Ratios.PeakRSS = ratioOfIntPtrs(o.PeakRSSBytes, x.PeakRSSBytes)
-		rep.Ratios.ColdStart = ratioOfPtrs(o.ColdStartSeconds, x.ColdStartSeconds)
-		rep.Ratios.WarmStart = ratioOfPtrs(o.WarmStartSeconds, x.WarmStartSeconds)
+		rep.Ratios.AddWall = pairedFromSamples(o, x, func(s CompareSample) float64 { return s.Seconds })
+		rep.Ratios.PeakRSS = pairedFromSamples(o, x, func(s CompareSample) float64 { return float64(s.PeakRSSBytes) })
+		rep.Ratios.Disk = pairedFromSamples(o, x, func(s CompareSample) float64 { return clampedDFBytes(s.DFBytes) })
+		rep.Ratios.ColdStart = pairedListSamples(o, x, func(s CompareSide) []ListSample { return s.ColdSamples })
+		rep.Ratios.WarmStart = pairedListSamples(o, x, func(s CompareSide) []ListSample { return s.WarmSamples })
 	}
 	return finishCompare(rep, jsonPath)
 }
 
-func collectListTimes(rep *CompareReport, cfg FixtureConfig, bins map[string]string, tmpRoot string) {
+func collectListTimes(rep *CompareReport, cfg FixtureConfig, bins map[string]string, tmpRoot string, runs int) {
 	type listTarget struct {
-		idx     int
-		repoDir string
-		env     []string
+		idx   int
+		env   []string
+		repos []string
 	}
-	var targets []listTarget
 	var indices []int
 	byIdx := make(map[int]listTarget)
+	failed := make([]bool, len(rep.Sides))
 	for i := range rep.Sides {
 		name := rep.Sides[i].Name
-		repoDir := filepath.Join(tmpRoot, "list-"+name)
-		if err := GenerateFixture(repoDir, cfg); err != nil {
-			rep.Sides[i].Error = err.Error()
-			continue
-		}
 		stageDir := filepath.Join(tmpRoot, "stage-"+name)
 		if _, err := stageBinary(bins[name], stageDir); err != nil {
 			rep.Sides[i].Error = err.Error()
+			failed[i] = true
 			continue
 		}
 		env := envWithPath(stageDir + string(os.PathListSeparator) + os.Getenv("PATH"))
-		t := listTarget{idx: i, repoDir: repoDir, env: env}
-		targets = append(targets, t)
+		t := listTarget{idx: i, env: env}
+		ok := true
+		for round := range runs {
+			repoDir := filepath.Join(tmpRoot, fmt.Sprintf("list-%s-%d", name, round))
+			if err := GenerateFixture(repoDir, cfg); err != nil {
+				rep.Sides[i].Error = err.Error()
+				failed[i] = true
+				ok = false
+				break
+			}
+			t.repos = append(t.repos, repoDir)
+		}
+		if !ok {
+			continue
+		}
 		indices = append(indices, i)
 		byIdx[i] = t
 	}
-	failed := make([]bool, len(rep.Sides))
-	for round := range 10 {
+	for round := range runs {
 		for _, idx := range roundOrder(indices, round) {
 			if failed[idx] {
 				continue
 			}
 			t := byIdx[idx]
-			d, err := timedExec(t.repoDir, t.env, "git", "coworktree", "list")
-			rep.Sides[idx].ListSeconds = append(rep.Sides[idx].ListSeconds, secondsFloat(d))
+			repoDir := t.repos[round]
+			cold, err := timedExec(repoDir, t.env, "git", "coworktree", "list")
 			if err != nil {
 				failed[idx] = true
 				rep.Sides[idx].Error = fmt.Sprintf("git coworktree list: %v", err)
+				continue
 			}
+			warmVals := make([]float64, 0, 9)
+			for call := range 9 {
+				_ = call
+				d, werr := timedExec(repoDir, t.env, "git", "coworktree", "list")
+				if werr != nil {
+					failed[idx] = true
+					rep.Sides[idx].Error = fmt.Sprintf("git coworktree list: %v", werr)
+					break
+				}
+				warmVals = append(warmVals, secondsFloat(d))
+			}
+			if failed[idx] {
+				continue
+			}
+			rep.Sides[idx].ColdSamples = append(rep.Sides[idx].ColdSamples, ListSample{Round: round, Seconds: secondsFloat(cold)})
+			rep.Sides[idx].WarmSamples = append(rep.Sides[idx].WarmSamples, ListSample{Round: round, Seconds: medianFloats(warmVals)})
 		}
 	}
-	for _, t := range targets {
-		if failed[t.idx] {
-			continue
-		}
-		if len(rep.Sides[t.idx].ListSeconds) == 10 {
-			rep.Sides[t.idx].ListOK = true
-			cold := rep.Sides[t.idx].ListSeconds[0]
-			warm := medianFloats(rep.Sides[t.idx].ListSeconds[1:10])
-			rep.Sides[t.idx].ColdStartSeconds = &cold
-			rep.Sides[t.idx].WarmStartSeconds = &warm
+	for i := range rep.Sides {
+		if !failed[i] && len(rep.Sides[i].ColdSamples) == runs && len(rep.Sides[i].WarmSamples) == runs {
+			rep.Sides[i].ListOK = true
 		}
 	}
 }
