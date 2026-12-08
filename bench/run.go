@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -24,6 +25,13 @@ type RunSample struct {
 	Payload      int64
 	StatusClean  bool
 	WorkOK       bool
+}
+
+type concurrentAdd struct {
+	m      measuredRun
+	sample RunSample
+	dest   string
+	branch string
 }
 
 type SideResult struct {
@@ -222,6 +230,38 @@ func roundOrder[T any](items []T, round int) []T {
 	return out
 }
 
+func aggregateConcurrentAdds(results []concurrentAdd, elapsed time.Duration, dfBytes int64) (RunSample, int) {
+	sample := RunSample{
+		Seconds:     elapsed,
+		DFBytes:     dfBytes,
+		StatusClean: 0 < len(results),
+		WorkOK:      0 < len(results),
+	}
+	failures := 0
+	for i, r := range results {
+		if i == 0 {
+			sample.PeakRSSUnit = r.m.PeakRSSUnit
+		}
+		sample.Tracked += r.sample.Tracked
+		sample.Payload += r.sample.Payload
+		sample.PeakRSSBytes += r.m.PeakRSSBytes
+		sample.PeakRSSRaw += r.m.PeakRSSRaw
+		if !r.sample.StatusClean {
+			sample.StatusClean = false
+		}
+		if r.m.Err != nil {
+			failures++
+			sample.WorkOK = false
+			continue
+		}
+		if !r.sample.WorkOK {
+			failures++
+			sample.WorkOK = false
+		}
+	}
+	return sample, failures
+}
+
 func collectRuns(src string, cfg FixtureConfig, sides []SideResult, ours string, oracle string, warmup int, runs int, tmpRoot string) []SideResult {
 	results := make([]SideResult, len(sides))
 	copy(results, sides)
@@ -242,45 +282,85 @@ func collectRuns(src string, cfg FixtureConfig, sides []SideResult, ours string,
 		}
 	}
 	runOnce := func(side string, tag string, n int, record bool) {
-		branch := fmt.Sprintf("bench-%s-%s%d", side, tag, n)
-		dest := filepath.Join(runsDir, fmt.Sprintf("%s-%s%d", side, tag, n))
 		idx := indexOf(side)
-		fail := func() {
+		fail := func(count int) {
 			if record {
-				results[idx].Errors++
+				results[idx].Errors += count
 			}
 		}
 		before, err := freeBytes(runsDir)
 		if err != nil {
-			fail()
+			fail(1)
 			return
 		}
-		m := runTimedSide(src, dest, branch, side, ours, oracle)
-		if m.Err != nil {
-			fail()
+		if cfg.Adds <= 1 {
+			branch := fmt.Sprintf("bench-%s-%s%d", side, tag, n)
+			dest := filepath.Join(runsDir, fmt.Sprintf("%s-%s%d", side, tag, n))
+			m := runTimedSide(src, dest, branch, side, ours, oracle)
+			if m.Err != nil {
+				fail(1)
+				cleanupWorktree(src, dest, branch)
+				return
+			}
+			after, err := freeBytes(runsDir)
+			if err != nil {
+				fail(1)
+				cleanupWorktree(src, dest, branch)
+				return
+			}
+			sample := verifyRun(src, dest, side, cfg)
+			sample.Round = n
+			sample.Seconds = m.Seconds
+			sample.DFBytes = before - after
+			sample.PeakRSSBytes = m.PeakRSSBytes
+			sample.PeakRSSRaw = m.PeakRSSRaw
+			sample.PeakRSSUnit = m.PeakRSSUnit
+			if record {
+				results[idx].Samples = append(results[idx].Samples, sample)
+				if !sample.WorkOK {
+					fail(1)
+				}
+			}
 			cleanupWorktree(src, dest, branch)
 			return
 		}
+		outcomes := make([]concurrentAdd, cfg.Adds)
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		batchStart := time.Now()
+		for k := range outcomes {
+			wg.Add(1)
+			go func(k int) {
+				defer wg.Done()
+				<-start
+				branch := fmt.Sprintf("bench-%s-%s%d-%d", side, tag, n, k)
+				dest := filepath.Join(runsDir, fmt.Sprintf("%s-%s%d-%d", side, tag, n, k))
+				m := runTimedSide(src, dest, branch, side, ours, oracle)
+				outcomes[k] = concurrentAdd{m: m, dest: dest, branch: branch}
+				if m.Err == nil {
+					s := verifyRun(src, dest, side, cfg)
+					s.Round = n
+					s.Seconds = m.Seconds
+					outcomes[k].sample = s
+				}
+			}(k)
+		}
+		close(start)
+		wg.Wait()
+		elapsed := time.Since(batchStart)
 		after, err := freeBytes(runsDir)
-		if err != nil {
-			fail()
-			cleanupWorktree(src, dest, branch)
-			return
-		}
-		sample := verifyRun(src, dest, side, cfg)
+		sample, failures := aggregateConcurrentAdds(outcomes, elapsed, before-after)
 		sample.Round = n
-		sample.Seconds = m.Seconds
-		sample.DFBytes = before - after
-		sample.PeakRSSBytes = m.PeakRSSBytes
-		sample.PeakRSSRaw = m.PeakRSSRaw
-		sample.PeakRSSUnit = m.PeakRSSUnit
+		if err != nil {
+			failures++
+		}
 		if record {
 			results[idx].Samples = append(results[idx].Samples, sample)
-			if !sample.WorkOK {
-				results[idx].Errors++
-			}
+			fail(failures)
 		}
-		cleanupWorktree(src, dest, branch)
+		for _, o := range outcomes {
+			cleanupWorktree(src, o.dest, o.branch)
+		}
 	}
 	for w := range make([]struct{}, warmup) {
 		for _, side := range roundOrder(active, w) {

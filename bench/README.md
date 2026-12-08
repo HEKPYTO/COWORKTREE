@@ -88,6 +88,51 @@ CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags "-s -w -X main.version
 go run ./bench -runs=10 -warmup=2 -ours=/path/to/git-coworktree -oracle=/path/to/oracle -tracked=300 -payload=4000 -tracked-bytes=131072 -payload-bytes=32768 -sparse-bytes=52428800 -out=/path/to/results.md
 ```
 
+## Scale scenarios
+
+`-deep-depth=N` places tracked files under N deterministic `dXX`
+directory levels below `src`. `-adds=N` starts N adds through one shared
+gate per timed round and records batch wall, batch `df` delta, and summed
+child peak RSS. `-size-matrix` cycles tracked and payload file sizes over
+0, 1, 4096, 131072, and 1048576 bytes; `-sparse-bytes` still sets the
+sparse file. Default flags keep the flat fixture and one add per round.
+
+`-compare` exits 1 when a median ratio or correctness check loses. Add
+`-json=-` to write the full machine-readable report to stdout. The JSON
+holds per-side medians, paired medians, CI95, W/T/L counts, and failures.
+
+Run the CI-safe smoke from the repo root:
+
+```sh
+go test ./bench -run 'TestScaleSmoke|TestFileSizeSmoke' -v
+```
+
+Set `COWORKTREE_ORACLE` to a binary path to add wall, `df`, and RSS loss
+counts to the smoke JSON. Without it, the smoke still gates correctness
+and reports medians with empty loss metrics. The smoke uses small counts
+and a 1 MiB sparse file. The large mixed case uses 1 MiB files and a
+50 MiB sparse file and appears only in the reproduce commands below.
+Measured rows in the results file are provisional on a loaded host; the
+full matrix awaits a quiet rerun.
+
+Reproduce the local scenarios with these commands. Replace each
+`/path/to/...` placeholder:
+
+```sh
+go run ./bench -compare -runs=3 -warmup=1 -ours=/path/to/ours -oracle=/path/to/oracle -tracked=2000 -payload=4000 -tracked-bytes=512 -payload-bytes=512 -sparse-bytes=52428800 -deep-depth=8 -json=-
+go run ./bench -compare -runs=3 -warmup=1 -ours=/path/to/ours -oracle=/path/to/oracle -tracked=1000 -payload=2000 -tracked-bytes=512 -payload-bytes=512 -sparse-bytes=52428800 -adds=8 -json=-
+go run ./bench -compare -runs=3 -warmup=1 -ours=/path/to/ours -oracle=/path/to/oracle -tracked=30 -payload=60 -tracked-bytes=0 -payload-bytes=0 -sparse-bytes=0 -json=-
+go run ./bench -compare -runs=3 -warmup=1 -ours=/path/to/ours -oracle=/path/to/oracle -tracked=30 -payload=60 -tracked-bytes=1 -payload-bytes=1 -sparse-bytes=0 -json=-
+go run ./bench -compare -runs=3 -warmup=1 -ours=/path/to/ours -oracle=/path/to/oracle -tracked=30 -payload=60 -tracked-bytes=4096 -payload-bytes=4096 -sparse-bytes=0 -json=-
+go run ./bench -compare -runs=3 -warmup=1 -ours=/path/to/ours -oracle=/path/to/oracle -tracked=30 -payload=60 -tracked-bytes=131072 -payload-bytes=131072 -sparse-bytes=0 -json=-
+go run ./bench -compare -runs=3 -warmup=1 -ours=/path/to/ours -oracle=/path/to/oracle -tracked=20 -payload=40 -tracked-bytes=1048576 -payload-bytes=1048576 -sparse-bytes=0 -json=-
+go run ./bench -compare -runs=3 -warmup=1 -ours=/path/to/ours -oracle=/path/to/oracle -tracked=20 -payload=40 -tracked-bytes=1 -payload-bytes=1 -sparse-bytes=52428800 -json=-
+go run ./bench -compare -runs=3 -warmup=1 -ours=/path/to/ours -oracle=/path/to/oracle -tracked=25 -payload=50 -sparse-bytes=52428800 -size-matrix -json=-
+```
+
+Measured results and failures are in
+[results-20261208-darwin.md](results-20261208-darwin.md).
+
 ## Method
 
 - Add wall: 10 timed add runs per side after 2 discarded warmups,

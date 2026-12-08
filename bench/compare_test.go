@@ -94,7 +94,7 @@ func TestMedianDurationSamples(t *testing.T) {
 func TestCompareJSONShape(t *testing.T) {
 	rep := CompareReport{
 		Schema: "coworktree-compare/v2", LowerIsBetter: true, Target: 1.0,
-		Method: compareMethods(10, 2),
+		Method: compareMethods(10, 2, DefaultFixtureConfig()),
 		Ratios: CompareRatios{AddWall: pairedEffect([]float64{1, 2}, []float64{2, 2}), Disk: nil},
 		Sides: []CompareSide{{
 			Name: "ours", AddMedianSeconds: new(1.25),
@@ -210,6 +210,61 @@ func TestCompareVerifyCommand(t *testing.T) {
 	want := "go run ./bench -compare -runs=10 -warmup=2 -ours=/tmp/git-coworktree-compare -oracle=/tmp/coworktree-oracle/git-coworktree -json=/tmp/compare.json"
 	if got != want {
 		t.Fatalf("verify command:\n got %q\nwant %q", got, want)
+	}
+}
+
+func TestDefaultOutputUnchanged(t *testing.T) {
+	fixtureJSON, err := json.Marshal(compareFixtureFrom(DefaultFixtureConfig()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantFixture := `{"tracked":300,"payload":4000,"tracked_bytes":131072,"payload_bytes":32768,"sparse_bytes":52428800}`
+	if string(fixtureJSON) != wantFixture {
+		t.Fatalf("default fixture json = %s, want %s", fixtureJSON, wantFixture)
+	}
+	wantRegen := "go run ./bench -runs=10 -warmup=2 -ours=/tmp/ours -oracle=/tmp/oracle -tracked=300 -payload=4000 -tracked-bytes=131072 -payload-bytes=32768 -sparse-bytes=52428800"
+	if got := regenCommand(10, 2, "/tmp/ours", "/tmp/oracle", DefaultFixtureConfig(), ""); got != wantRegen {
+		t.Fatalf("default regen = %q, want %q", got, wantRegen)
+	}
+}
+
+func TestCompareVerifyCommandSizeMatrix(t *testing.T) {
+	cfg := DefaultFixtureConfig()
+	cfg.SizeMatrix = true
+	got := compareVerifyCommand(3, 1, "/tmp/ours", "/tmp/oracle", "/tmp/matrix.json", cfg)
+	want := "go run ./bench -compare -runs=3 -warmup=1 -ours=/tmp/ours -oracle=/tmp/oracle -json=/tmp/matrix.json -tracked=300 -payload=4000 -tracked-bytes=131072 -payload-bytes=32768 -sparse-bytes=52428800 -size-matrix"
+	if got != want {
+		t.Fatalf("verify command:\n got %q\nwant %q", got, want)
+	}
+}
+func TestCompareVerifyCommandScale(t *testing.T) {
+	cfg := DefaultFixtureConfig()
+	cfg.DeepDepth = 6
+	cfg.Adds = 8
+	got := compareVerifyCommand(3, 1, "/tmp/ours", "/tmp/oracle", "/tmp/scale.json", cfg)
+	want := "go run ./bench -compare -runs=3 -warmup=1 -ours=/tmp/ours -oracle=/tmp/oracle -json=/tmp/scale.json -tracked=300 -payload=4000 -tracked-bytes=131072 -payload-bytes=32768 -sparse-bytes=52428800 -deep-depth=6 -adds=8"
+	if got != want {
+		t.Fatalf("verify command:\n got %q\nwant %q", got, want)
+	}
+}
+
+func TestCompareFailures(t *testing.T) {
+	rep := CompareReport{
+		Error: "setup failed",
+		Sides: []CompareSide{
+			{Name: "ours", Errors: 2, WorkOK: false, ListOK: false, Error: "ours add failed"},
+			{Name: "oracle", Errors: 0, WorkOK: true, ListOK: true},
+		},
+	}
+	got := compareFailures(rep)
+	want := []string{"setup failed", "ours: 2 errors", "ours: work check failed", "ours: list check failed", "ours add failed"}
+	if len(got) != len(want) {
+		t.Fatalf("failures = %q, want %q", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("failures = %q, want %q", got, want)
+		}
 	}
 }
 
