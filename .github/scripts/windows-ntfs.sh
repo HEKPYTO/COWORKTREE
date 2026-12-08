@@ -19,6 +19,8 @@ work_parent="$(normalize "$work_parent")"
 command -v git >/dev/null 2>&1 || { echo "FAIL windows-ntfs: git not found"; exit 1; }
 command -v powershell.exe >/dev/null 2>&1 || { echo "FAIL windows-ntfs: powershell.exe not found"; exit 1; }
 command -v cygpath >/dev/null 2>&1 || { echo "FAIL windows-ntfs: cygpath not found"; exit 1; }
+git config --global core.longpaths true || { echo "FAIL windows-ntfs: cannot set global core.longpaths"; exit 1; }
+echo "git global core.longpaths=true set"
 bin_dir="$(cd "$(dirname "$bin")" && pwd)"
 export PATH="$bin_dir:$(cygpath -m "$bin_dir"):$PATH"
 mkdir -p "$work_parent/ps" || { echo "FAIL windows-ntfs: cannot create work dirs"; exit 1; }
@@ -68,7 +70,7 @@ run_ps() {
 init_repo() {
   d="$1"
   mkdir -p "$d" || return 1
-  git init -q -b main "$d" || return 1
+  git -c core.longpaths=true init -q -b main "$d" || return 1
   git -C "$d" config user.email ntfs@example.invalid
   git -C "$d" config user.name NTFS
   git -C "$d" config core.autocrlf false
@@ -256,7 +258,7 @@ if init_repo "$sym_repo"; then
   printf 'targetdata\n' >"$sym_repo/target.txt"
   git -C "$sym_repo" add target.txt && git -C "$sym_repo" commit -q -m target
   blob="$(printf 'target.txt' | git -C "$sym_repo" hash-object -w --stdin)"
-  git -C "$sym_repo" update-index --cacheinfo "120000,$blob,link.txt"
+  git -C "$sym_repo" update-index --add --cacheinfo "120000,$blob,link.txt"
   git -C "$sym_repo" commit -q -m addlink
   git -C "$sym_repo" reset --hard -q HEAD
   echo "symlink core.symlinks=$(git -C "$sym_repo" config core.symlinks 2>/dev/null || echo unset)"

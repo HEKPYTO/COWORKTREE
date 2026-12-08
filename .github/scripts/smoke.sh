@@ -39,6 +39,13 @@ git config core.autocrlf false
 printf 'alpha\n' >a.txt
 mkdir -p sub || fail "cannot create subdir"
 printf 'beta\n' >sub/b.txt
+min_bytes="${SMOKE_MIN_FILE_BYTES:-0}"
+case "$min_bytes" in
+  ''|*[!0-9]*) min_bytes=0 ;;
+esac
+if [ "$min_bytes" -gt 0 ]; then
+  dd if=/dev/zero bs=1024 count=$(( (min_bytes + 1023) / 1024 )) >>a.txt 2>/dev/null || fail "cannot pad fixture file"
+fi
 git add . || fail "git add failed"
 git commit -q -m init || fail "git commit failed"
 echo "go: $(go version 2>&1)"
@@ -69,7 +76,7 @@ payload_files="$(printf '%s' "$out" | sed -n 's/.* payload_files=\([0-9][0-9]*\)
 [ "$files" = 2 ] || fail "expected files=2 for fixture, got files=$files"
 echo "mode=$mode files=$files payload_files=$payload_files"
 [ -f "$wt/a.txt" ] || fail "missing dest file a.txt"
-[ "$(cat "$wt/a.txt")" = alpha ] || fail "dest a.txt content mismatch"
+[ "$(head -n 1 "$wt/a.txt")" = alpha ] || fail "dest a.txt content mismatch"
 [ "$(cat "$wt/sub/b.txt")" = beta ] || fail "dest sub/b.txt content mismatch"
 status="$(git -C "$wt" status --porcelain)"
 [ -z "$status" ] || fail "dest status not clean: $status"
