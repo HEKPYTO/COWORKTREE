@@ -1,0 +1,455 @@
+package payload
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"coworktree/internal/gitx"
+)
+
+func runGit(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	c := exec.Command("git", args...)
+	c.Dir = dir
+	out, err := c.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return string(out)
+}
+
+func writeFile(t *testing.T, path string, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func initRepo(t *testing.T, dir string) {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, dir, "init", "-q")
+	runGit(t, dir, "config", "user.email", "test@example.invalid")
+	runGit(t, dir, "config", "user.name", "Test")
+}
+
+func commitAll(t *testing.T, dir string) {
+	t.Helper()
+	runGit(t, dir, "add", "-A")
+	runGit(t, dir, "commit", "-q", "-m", "init")
+}
+
+func place(t *testing.T, src string, dst string, strict bool, log *bytes.Buffer) (Result, error) {
+	t.Helper()
+	return Place(context.Background(), gitx.New(src), Options{SourceRoot: src, DestRoot: dst, Strict: strict, Log: log})
+}
+
+func readDest(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func assertAbsent(t *testing.T, path string) {
+	t.Helper()
+	if _, err := os.Lstat(path); err == nil {
+		t.Fatalf("%s must be absent", path)
+	}
+}
+
+func TestPlaceSelectsOnlyIgnoredAndListed(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "src")
+	dst := filepath.Join(t.TempDir(), "dst")
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	initRepo(t, src)
+	writeFile(t, filepath.Join(src, ".gitignore"), "*.log\npayload/\n")
+	writeFile(t, filepath.Join(src, ".worktreeinclude"), "# comment\n\npayload/\nlisted-only.txt\ntracked.txt\nfoo/new.log\n")
+	writeFile(t, filepath.Join(src, "tracked.txt"), "tracked\n")
+	writeFile(t, filepath.Join(src, "foo", "keep.txt"), "keep\n")
+	commitAll(t, src)
+	writeFile(t, filepath.Join(src, "payload", "a.txt"), "aaa\n")
+	writeFile(t, filepath.Join(src, "payload", "b.log"), "bbb\n")
+	writeFile(t, filepath.Join(src, "x.log"), "ignored only\n")
+	writeFile(t, filepath.Join(src, "listed-only.txt"), "listed only\n")
+	writeFile(t, filepath.Join(src, "foo", "new.log"), "newlog\n")
+	writeFile(t, filepath.Join(dst, "foo", "keep.txt"), "keep\n")
+	var log bytes.Buffer
+	res, err := place(t, src, dst, false, &log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Files != 3 {
+		t.Fatalf("files = %d want 3 log=%q", res.Files, log.String())
+	}
+	if got := readDest(t, filepath.Join(dst, "payload", "a.txt")); got != "aaa\n" {
+		t.Fatalf("payload a = %q", got)
+	}
+	if got := readDest(t, filepath.Join(dst, "payload", "b.log")); got != "bbb\n" {
+		t.Fatalf("payload b = %q", got)
+	}
+	if got := readDest(t, filepath.Join(dst, "foo", "new.log")); got != "newlog\n" {
+		t.Fatalf("foo new log = %q", got)
+	}
+	if got := readDest(t, filepath.Join(dst, "foo", "keep.txt")); got != "keep\n" {
+		t.Fatalf("foo keep = %q", got)
+	}
+	assertAbsent(t, filepath.Join(dst, "x.log"))
+	assertAbsent(t, filepath.Join(dst, "listed-only.txt"))
+	assertAbsent(t, filepath.Join(dst, "tracked.txt"))
+}
+
+func TestPlaceExistingFileSkippedWithNotice(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "src")
+	dst := filepath.Join(t.TempDir(), "dst")
+	initRepo(t, src)
+	writeFile(t, filepath.Join(src, ".gitignore"), "payload/\n")
+	writeFile(t, filepath.Join(src, ".worktreeinclude"), "payload/\n")
+	writeFile(t, filepath.Join(src, "tracked.txt"), "tracked\n")
+	commitAll(t, src)
+	writeFile(t, filepath.Join(src, "payload", "one.txt"), "new\n")
+	writeFile(t, filepath.Join(src, "payload", "two.txt"), "two\n")
+	writeFile(t, filepath.Join(dst, "payload", "one.txt"), "orig\n")
+	var log bytes.Buffer
+	res, err := place(t, src, dst, false, &log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Files != 1 {
+		t.Fatalf("files = %d want 1", res.Files)
+	}
+	if res.Skipped != 1 {
+		t.Fatalf("skipped = %d want 1", res.Skipped)
+	}
+	if got := readDest(t, filepath.Join(dst, "payload", "one.txt")); got != "orig\n" {
+		t.Fatalf("existing file changed: %q", got)
+	}
+	if got := readDest(t, filepath.Join(dst, "payload", "two.txt")); got != "two\n" {
+		t.Fatalf("two = %q", got)
+	}
+	if !strings.Contains(log.String(), "payload/one.txt exists") {
+		t.Fatalf("log missing skip notice: %q", log.String())
+	}
+}
+
+func TestPlaceWithoutIncludeFile(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "src")
+	dst := filepath.Join(t.TempDir(), "dst")
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	initRepo(t, src)
+	writeFile(t, filepath.Join(src, "tracked.txt"), "tracked\n")
+	commitAll(t, src)
+	var log bytes.Buffer
+	res, err := place(t, src, dst, false, &log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Files != 0 {
+		t.Fatalf("files = %d want 0", res.Files)
+	}
+}
+
+func TestPlacePreservesHardlinkSymlinkExecSparse(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink and mode checks require unix")
+	}
+	src := filepath.Join(t.TempDir(), "src")
+	dst := filepath.Join(t.TempDir(), "dst")
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	initRepo(t, src)
+	writeFile(t, filepath.Join(src, ".gitignore"), "payload/\n")
+	writeFile(t, filepath.Join(src, ".worktreeinclude"), "payload/\n")
+	writeFile(t, filepath.Join(src, "tracked.txt"), "tracked\n")
+	commitAll(t, src)
+	payloadDir := filepath.Join(src, "payload")
+	writeFile(t, filepath.Join(payloadDir, "a.bin"), "shared\n")
+	if err := os.Link(filepath.Join(payloadDir, "a.bin"), filepath.Join(payloadDir, "b.bin")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(payloadDir, "exec.sh"), "#!/bin/sh\necho hi\n")
+	if err := os.Chmod(filepath.Join(payloadDir, "exec.sh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("a.bin", filepath.Join(payloadDir, "link_rel")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(payloadDir, "a.bin"), filepath.Join(payloadDir, "link_abs")); err != nil {
+		t.Fatal(err)
+	}
+	sparsePath := filepath.Join(payloadDir, "sparse.dat")
+	sparseFile, err := os.Create(sparsePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sparseFile.Truncate(1024 * 1024); err != nil {
+		t.Fatal(err)
+	}
+	if err := sparseFile.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var log bytes.Buffer
+	res, err := place(t, src, dst, false, &log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Files != 4 {
+		t.Fatalf("files = %d want 4 log=%q", res.Files, log.String())
+	}
+	ai, err := os.Stat(filepath.Join(dst, "payload", "a.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bi, err := os.Stat(filepath.Join(dst, "payload", "b.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(ai, bi) {
+		t.Fatal("hardlink group not preserved")
+	}
+	ci, err := os.Stat(filepath.Join(dst, "payload", "exec.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ci.Mode().Perm()&0o111 == 0 {
+		t.Fatalf("exec mode = %o", ci.Mode().Perm())
+	}
+	relTarget, err := os.Readlink(filepath.Join(dst, "payload", "link_rel"))
+	if err != nil || relTarget != "a.bin" {
+		t.Fatalf("link_rel = %q err %v", relTarget, err)
+	}
+	absTarget, err := os.Readlink(filepath.Join(dst, "payload", "link_abs"))
+	if err != nil || absTarget != filepath.Join(payloadDir, "a.bin") {
+		t.Fatalf("link_abs = %q err %v", absTarget, err)
+	}
+	dstSparse := filepath.Join(dst, "payload", "sparse.dat")
+	si, err := os.Stat(dstSparse)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if si.Size() != 1024*1024 {
+		t.Fatalf("sparse size = %d", si.Size())
+	}
+	f, err := os.Open(dstSparse)
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 16)
+	if _, err := f.ReadAt(buf, 500000); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	for _, b := range buf {
+		if b != 0 {
+			t.Fatal("sparse hole content is not zero")
+		}
+	}
+}
+
+func assertNoStaging(t *testing.T, dst string) {
+	t.Helper()
+	matches, err := filepath.Glob(filepath.Join(dst, ".coworktree-stage-*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(matches) != 0 {
+		t.Fatalf("staging left behind: %v", matches)
+	}
+}
+
+func TestPlaceAtomicFailureSkipsTopAndCleansStaging(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("permission failure requires unix")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root can read mode 0000 files")
+	}
+	src := filepath.Join(t.TempDir(), "src")
+	dst := filepath.Join(t.TempDir(), "dst")
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	initRepo(t, src)
+	writeFile(t, filepath.Join(src, ".gitignore"), "badpayload/\ngoodpayload/\n")
+	writeFile(t, filepath.Join(src, ".worktreeinclude"), "badpayload/\ngoodpayload/\n")
+	writeFile(t, filepath.Join(src, "tracked.txt"), "tracked\n")
+	commitAll(t, src)
+	writeFile(t, filepath.Join(src, "badpayload", "secret.txt"), "secret\n")
+	writeFile(t, filepath.Join(src, "goodpayload", "ok.txt"), "ok\n")
+	secret := filepath.Join(src, "badpayload", "secret.txt")
+	if err := os.Chmod(secret, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(secret, 0o644) })
+	var log bytes.Buffer
+	res, err := place(t, src, dst, false, &log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Files != 1 {
+		t.Fatalf("files = %d want 1", res.Files)
+	}
+	if got := readDest(t, filepath.Join(dst, "goodpayload", "ok.txt")); got != "ok\n" {
+		t.Fatalf("good = %q", got)
+	}
+	assertAbsent(t, filepath.Join(dst, "badpayload"))
+	assertNoStaging(t, dst)
+	if !strings.Contains(log.String(), "badpayload failed") {
+		t.Fatalf("log missing failure notice: %q", log.String())
+	}
+	var strictLog bytes.Buffer
+	dstStrict := filepath.Join(t.TempDir(), "dst")
+	if err := os.MkdirAll(dstStrict, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := place(t, src, dstStrict, true, &strictLog); err == nil {
+		t.Fatal("strict place must fail on unreadable payload")
+	}
+	assertAbsent(t, filepath.Join(dstStrict, "badpayload"))
+	assertNoStaging(t, dstStrict)
+}
+
+func makeVenvSource(t *testing.T) (string, string) {
+	t.Helper()
+	src := filepath.Join(t.TempDir(), "src")
+	dst := filepath.Join(t.TempDir(), "dst")
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	initRepo(t, src)
+	writeFile(t, filepath.Join(src, ".gitignore"), ".venv/\npayload/\n")
+	writeFile(t, filepath.Join(src, ".worktreeinclude"), ".venv/\npayload/\n")
+	writeFile(t, filepath.Join(src, "tracked.txt"), "tracked\n")
+	commitAll(t, src)
+	writeFile(t, filepath.Join(src, ".venv", "pyvenv.cfg"), "home = /bin\n")
+	writeFile(t, filepath.Join(src, ".venv", "bin", "activate"), "activate\n")
+	writeFile(t, filepath.Join(src, ".venv", "bin", "tool"), "transplanted\n")
+	writeFile(t, filepath.Join(src, "payload", "env.txt"), "env\n")
+	return src, dst
+}
+
+func writeFakeUV(t *testing.T, script string) string {
+	t.Helper()
+	binDir := t.TempDir()
+	writeFile(t, filepath.Join(binDir, "uv"), script)
+	if err := os.Chmod(filepath.Join(binDir, "uv"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return binDir
+}
+
+const fakeUVGood = "#!/bin/sh\nmkdir -p .venv/bin\nprintf '#!/bin/sh\\necho %s\\n' \"$PWD/.venv\" > .venv/bin/python\nchmod +x .venv/bin/python\nprintf 'home = /bin\\n' > .venv/pyvenv.cfg\n"
+
+const fakeUVBadPrefix = "#!/bin/sh\nmkdir -p .venv/bin\nprintf '#!/bin/sh\\necho /elsewhere/prefix\\n' > .venv/bin/python\nchmod +x .venv/bin/python\nprintf 'home = /bin\\n' > .venv/pyvenv.cfg\n"
+
+func TestPlaceVenvRebuiltWithFakeUV(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake uv script requires unix")
+	}
+	src, dst := makeVenvSource(t)
+	binDir := writeFakeUV(t, fakeUVGood)
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	var log bytes.Buffer
+	res, err := place(t, src, dst, false, &log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.VenvBuilt {
+		t.Fatalf("venv not built log=%q", log.String())
+	}
+	if got := readDest(t, filepath.Join(dst, "payload", "env.txt")); got != "env\n" {
+		t.Fatalf("env = %q", got)
+	}
+	assertAbsent(t, filepath.Join(dst, ".venv", "bin", "tool"))
+	out, err := exec.Command(filepath.Join(dst, ".venv", "bin", "python"), "-c", "import sys; print(sys.prefix)").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotPrefix := strings.TrimSpace(string(out))
+	wantPrefix := filepath.Join(dst, ".venv")
+	if resolvedGot, err := filepath.EvalSymlinks(gotPrefix); err == nil {
+		gotPrefix = resolvedGot
+	}
+	if resolvedWant, err := filepath.EvalSymlinks(wantPrefix); err == nil {
+		wantPrefix = resolvedWant
+	}
+	if gotPrefix != wantPrefix {
+		t.Fatalf("prefix = %q want %q", gotPrefix, wantPrefix)
+	}
+}
+
+func TestPlaceVenvSkippedWithoutUV(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("PATH manipulation requires unix")
+	}
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git not on PATH")
+	}
+	src, dst := makeVenvSource(t)
+	binDir := t.TempDir()
+	if err := os.Symlink(gitPath, filepath.Join(binDir, "git")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir)
+	var log bytes.Buffer
+	res, err := place(t, src, dst, false, &log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.VenvBuilt {
+		t.Fatal("venv must not be built without uv")
+	}
+	assertAbsent(t, filepath.Join(dst, ".venv"))
+	if !strings.Contains(log.String(), "uv not on PATH") {
+		t.Fatalf("log missing uv notice: %q", log.String())
+	}
+}
+
+func TestPlaceVenvMismatchRemovesRebuilt(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake uv script requires unix")
+	}
+	src, dst := makeVenvSource(t)
+	binDir := writeFakeUV(t, fakeUVBadPrefix)
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	var log bytes.Buffer
+	res, err := place(t, src, dst, false, &log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.VenvBuilt {
+		t.Fatal("mismatched venv must not count as built")
+	}
+	assertAbsent(t, filepath.Join(dst, ".venv"))
+	if !strings.Contains(log.String(), "verification failed") {
+		t.Fatalf("log missing verification notice: %q", log.String())
+	}
+	srcStrict, dstStrict := makeVenvSource(t)
+	var strictLog bytes.Buffer
+	if _, err := place(t, srcStrict, dstStrict, true, &strictLog); err == nil {
+		t.Fatal("strict mismatch must be fatal")
+	}
+	assertAbsent(t, filepath.Join(dstStrict, ".venv"))
+}
