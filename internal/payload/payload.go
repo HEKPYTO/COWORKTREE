@@ -499,7 +499,7 @@ func qualifyDirClone(ctx context.Context, eng engine.Engine, sourceRoot, top str
 	for _, rel := range rels {
 		expected[rel] = true
 	}
-	seen := make(map[string]bool, len(rels))
+	matched := 0
 	dirs := map[string]bool{}
 	hard := map[string][]string{}
 	files := 0
@@ -527,7 +527,7 @@ func qualifyDirClone(ctx context.Context, eng engine.Engine, sourceRoot, top str
 		if ierr != nil {
 			return errDirCloneDisqualified
 		}
-		seen[slash] = true
+		matched++
 		if info.Mode().IsRegular() {
 			files++
 			total += info.Size()
@@ -552,11 +552,11 @@ func qualifyDirClone(ctx context.Context, eng engine.Engine, sourceRoot, top str
 		}
 		return false, 0, 0, nil, walkErr
 	}
-	if len(seen) != len(expected) {
+	if matched != len(expected) {
 		return false, 0, 0, nil, nil
 	}
 	parents := map[string]bool{top: true}
-	for rel := range seen {
+	for rel := range expected {
 		dir := rel
 		for {
 			i := strings.LastIndex(dir, "/")
