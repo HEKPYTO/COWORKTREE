@@ -75,7 +75,7 @@ func TestBlockedSkipsGitDir(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "f.txt"), []byte("x\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	_, _, warnings, err := Blocked(root)
+	_, _, warnings, err := Blocked(root, []string{"f.txt"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func TestPreflightReadonlyDirWarns(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(sub, 0o755) })
-	warnings, err := Preflight(context.Background(), root, false)
+	warnings, err := Preflight(context.Background(), root, []string{"sub/f.txt"}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestPreflightReadonlyDirWarns(t *testing.T) {
 	if !found {
 		t.Fatalf("warnings = %v", warnings)
 	}
-	if _, err := Preflight(context.Background(), root, true); err == nil {
+	if _, err := Preflight(context.Background(), root, []string{"sub/f.txt"}, true); err == nil {
 		t.Fatal("strict preflight must refuse readonly dir")
 	}
 }
@@ -131,7 +131,7 @@ func TestPreflightImmutableDarwin(t *testing.T) {
 		t.Skipf("chflags uchg unsupported: %v %s", err, out)
 	}
 	t.Cleanup(func() { _ = exec.Command("chflags", "nouchg", target).Run() })
-	warnings, err := Preflight(context.Background(), root, false)
+	warnings, err := Preflight(context.Background(), root, []string{"locked.txt"}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +144,42 @@ func TestPreflightImmutableDarwin(t *testing.T) {
 	if !found {
 		t.Fatalf("warnings = %v want immutable", warnings)
 	}
-	if _, err := Preflight(context.Background(), root, true); err == nil {
+	if _, err := Preflight(context.Background(), root, []string{"locked.txt"}, true); err == nil {
 		t.Fatal("strict preflight must refuse immutable file")
+	}
+}
+
+func TestBlockedIgnoresUnqualifiedImmutable(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("immutable flags are darwin only")
+	}
+	root := t.TempDir()
+	target := filepath.Join(root, "cache.bin.log")
+	if err := os.WriteFile(target, []byte("ignored\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "tracked.txt"), []byte("tracked\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("chflags", "uchg", target).CombinedOutput(); err != nil {
+		t.Skipf("chflags uchg unsupported: %v %s", err, out)
+	}
+	t.Cleanup(func() { _ = exec.Command("chflags", "nouchg", target).Run() })
+	files, _, warnings, err := Blocked(root, []string{"tracked.txt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(warnings) != 0 {
+		t.Fatalf("warnings = %v want none for unqualified file", warnings)
+	}
+	if files["cache.bin.log"] {
+		t.Fatal("unqualified file must not be blocked")
+	}
+	files, _, warnings, err = Blocked(root, []string{"cache.bin.log"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !files["cache.bin.log"] || len(warnings) == 0 {
+		t.Fatalf("qualified immutable must block: files=%v warnings=%v", files, warnings)
 	}
 }

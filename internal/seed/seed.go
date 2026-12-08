@@ -215,7 +215,12 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 			strict = true
 		}
 	}
-	blockedFiles, blockedDirs, preflightWarnings, _ := policy.Blocked(srcRoot)
+	rels, qerr := qualify(ctx, srcRepo, srcRoot)
+	if qerr != nil {
+		fmt.Fprintf(logw, "coworktree: qualify: %v\n", qerr)
+		rels = nil
+	}
+	blockedFiles, blockedDirs, preflightWarnings, _ := policy.Blocked(srcRoot, rels)
 	eng := engine.New()
 	probeErr := probeDestination(eng, dstAbs)
 	if strict && probeErr != nil {
@@ -263,11 +268,6 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 	}
 	if err := dstRepo.ReadTree(ctx); err != nil {
 		return fatal(fmt.Errorf("read-tree: %w", err))
-	}
-	rels, qerr := qualify(ctx, srcRepo, srcRoot)
-	if qerr != nil {
-		fmt.Fprintf(logw, "coworktree: qualify: %v\n", qerr)
-		rels = nil
 	}
 	var qualified []string
 	for _, rel := range rels {
