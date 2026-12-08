@@ -144,6 +144,20 @@ func runGitWorktree(ctx context.Context, args []string, stdin io.Reader, stdout,
 }
 
 func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	return dispatch(ctx, args, stdin, stdout, stderr, func() int {
+		return runGitWorktree(ctx, args, stdin, stdout, stderr, os.Environ())
+	})
+}
+
+// Dispatch is the cmd entry point: it probes git at most once, unlike
+// calling NeedsPassthrough and then Run separately.
+func Dispatch(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, env []string) int {
+	return dispatch(ctx, args, stdin, stdout, stderr, func() int {
+		return Passthrough(ctx, args, stdin, stdout, stderr, env)
+	})
+}
+
+func dispatch(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, passthrough func() int) int {
 	if len(args) != 0 && args[0] == "doctor" {
 		return runDoctor(ctx, args, stdout, stderr)
 	}
@@ -164,8 +178,12 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return runPruneDryRun(ctx, args[1:], stdout, stderr)
 	}
 	if NeedsPassthrough(ctx, args) {
-		return runGitWorktree(ctx, args, stdin, stdout, stderr, os.Environ())
+		return passthrough()
 	}
+	return runSeedAdd(ctx, args, stdin, stdout, stderr)
+}
+
+func runSeedAdd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	req, _ := parseAdd(args[1:])
 	req.Log = stderr
 	cwd, err := os.Getwd()
