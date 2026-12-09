@@ -56,7 +56,7 @@ func peakWorkingSetBytes(pid int) int64 {
 	defer syscall.CloseHandle(syscall.Handle(h))
 	var pmc processMemoryCounters
 	pmc.CB = uint32(unsafe.Sizeof(pmc))
-	r, _, _ := compareGetProcessMem.Call(h, uintptr(unsafe.Pointer(&pmc)))
+	r, _, _ := compareGetProcessMem.Call(h, uintptr(unsafe.Pointer(&pmc)), uintptr(pmc.CB))
 	if r == 0 {
 		return 0
 	}
