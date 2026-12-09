@@ -51,6 +51,20 @@ jobs:
             go version
             git --version
           } | tee bench-artifact/environment.txt
+      - name: Wait for quiescence
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 90); do
+            load="$(sysctl -n vm.loadavg | awk '{print $2}')"
+            echo "load1=$load attempt=$attempt"
+            if awk -v l="$load" 'BEGIN { exit !(l < 3.0) }'; then
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "runner did not quiesce below load 3.0"
+          exit 1
       - name: Build ours
         shell: bash
         run: |
@@ -72,6 +86,21 @@ jobs:
           (cd bench-artifact/oracle && awk '$2 == "git-coworktree_0.1.1_darwin_arm64.tar.gz" { print }' checksums.txt | shasum -a 256 -c -)
           tar -xzf bench-artifact/oracle/git-coworktree_0.1.1_darwin_arm64.tar.gz -C bench-artifact/oracle
           test -x bench-artifact/oracle/git-coworktree
+      - name: Wait for build quiescence
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 60); do
+            load="$(sysctl -n vm.loadavg | awk '{print $2}')"
+            echo "load1=$load pre-matrix attempt=$attempt"
+            if awk -v l="$load" 'BEGIN { exit !(l < 3.0) }'; then
+              uptime | tee -a bench-artifact/environment.txt
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "runner did not settle below load 3.0 before the matrix"
+          exit 1
       - name: Run benchmark matrix
         shell: bash
         run: |
