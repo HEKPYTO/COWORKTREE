@@ -25,6 +25,7 @@ type RunSample struct {
 	Payload      int64
 	StatusClean  bool
 	WorkOK       bool
+	Error        string
 }
 
 type concurrentAdd struct {
@@ -41,6 +42,7 @@ type SideResult struct {
 	PayloadPlaced bool
 	Samples       []RunSample
 	Errors        int
+	Error         string
 	StatusClean   bool
 }
 
@@ -252,11 +254,17 @@ func aggregateConcurrentAdds(results []concurrentAdd, elapsed time.Duration, dfB
 		if r.m.Err != nil {
 			failures++
 			sample.WorkOK = false
+			if sample.Error == "" {
+				sample.Error = r.m.Err.Error()
+			}
 			continue
 		}
 		if !r.sample.WorkOK {
 			failures++
 			sample.WorkOK = false
+			if sample.Error == "" {
+				sample.Error = r.sample.Error
+			}
 		}
 	}
 	return sample, failures
@@ -298,6 +306,7 @@ func collectRuns(src string, cfg FixtureConfig, sides []SideResult, ours string,
 			dest := filepath.Join(runsDir, fmt.Sprintf("%s-%s%d", side, tag, n))
 			m := runTimedSide(src, dest, branch, side, ours, oracle)
 			if m.Err != nil {
+				results[idx].Error = m.Err.Error()
 				fail(1)
 				cleanupWorktree(src, dest, branch)
 				return
@@ -337,12 +346,15 @@ func collectRuns(src string, cfg FixtureConfig, sides []SideResult, ours string,
 				dest := filepath.Join(runsDir, fmt.Sprintf("%s-%s%d-%d", side, tag, n, k))
 				m := runTimedSide(src, dest, branch, side, ours, oracle)
 				outcomes[k] = concurrentAdd{m: m, dest: dest, branch: branch}
-				if m.Err == nil {
-					s := verifyRun(src, dest, side, cfg)
-					s.Round = n
-					s.Seconds = m.Seconds
-					outcomes[k].sample = s
+				if m.Err != nil {
+					outcomes[k].sample.WorkOK = false
+					outcomes[k].sample.Error = m.Err.Error()
+					return
 				}
+				s := verifyRun(src, dest, side, cfg)
+				s.Round = n
+				s.Seconds = m.Seconds
+				outcomes[k].sample = s
 			}(k)
 		}
 		close(start)

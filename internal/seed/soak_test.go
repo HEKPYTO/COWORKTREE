@@ -289,6 +289,10 @@ func soakRecoverOnce(t *testing.T, kind string, i int) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if err := lockFile(f); err != nil {
+				_ = f.Close()
+				t.Fatal(err)
+			}
 			if err := unlockFile(f); err != nil {
 				_ = f.Close()
 				t.Fatal(err)

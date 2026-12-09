@@ -89,7 +89,7 @@ func runScaleSmoke(t *testing.T, scenario string, cfg FixtureConfig, runs, warmu
 		for i, sm := range s.Samples {
 			rssVals[i] = float64(sm.PeakRSSBytes)
 			if !sm.WorkOK {
-				t.Fatalf("correctness mismatch: %s round %d", s.Name, sm.Round)
+				t.Fatalf("correctness mismatch: %s round %d tracked=%d payload=%d status_clean=%v error=%s", s.Name, sm.Round, sm.Tracked, sm.Payload, sm.StatusClean, sm.Error)
 			}
 		}
 		rep.Sides = append(rep.Sides, sideSummary{
@@ -102,7 +102,7 @@ func runScaleSmoke(t *testing.T, scenario string, cfg FixtureConfig, runs, warmu
 		cs.ListOK = true
 		repFailures.Sides = append(repFailures.Sides, cs)
 		if s.Errors != 0 || !allStatusClean(s.Samples) {
-			t.Fatalf("correctness mismatch: %s errors=%d status_clean=%v", s.Name, s.Errors, allStatusClean(s.Samples))
+			t.Fatalf("correctness mismatch: %s errors=%d status_clean=%v error=%s", s.Name, s.Errors, allStatusClean(s.Samples), s.Error)
 		}
 	}
 	rep.Failures = compareFailures(repFailures)
