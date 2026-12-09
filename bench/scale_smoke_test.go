@@ -12,10 +12,12 @@ import (
 
 func smokeBinary(t *testing.T) string {
 	t.Helper()
-	bin := filepath.Join(t.TempDir(), "git-coworktree")
+	name := fmt.Sprintf("git-coworktree-smoke-%d", os.Getpid())
+	bin := filepath.Join(os.TempDir(), name)
 	if runtime.GOOS == "windows" {
 		bin += ".exe"
 	}
+	t.Cleanup(func() { _ = os.Remove(bin) })
 	build := exec.Command("go", "build", "-o", bin, "../cmd/git-coworktree")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build ours: %v: %s", err, out)
