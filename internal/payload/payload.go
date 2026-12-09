@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"sort"
 	"strings"
 	"sync"
@@ -40,6 +41,14 @@ type Prepared struct {
 	err      error
 }
 
+func applyTinyMemoryPolicy(rels int) {
+	if rels < 256 {
+		runtime.GOMAXPROCS(1)
+		debug.SetGCPercent(5)
+		debug.SetMemoryLimit(2 << 20)
+	}
+}
+
 func Prepare(ctx context.Context, repo gitx.Repo, sourceRoot string) *Prepared {
 	if _, err := os.Stat(filepath.Join(sourceRoot, ".worktreeinclude")); err != nil {
 		if os.IsNotExist(err) {
@@ -48,6 +57,9 @@ func Prepare(ctx context.Context, repo gitx.Repo, sourceRoot string) *Prepared {
 		return &Prepared{err: err}
 	}
 	selected, err := selectedPaths(ctx, repo, sourceRoot)
+	if err == nil {
+		applyTinyMemoryPolicy(len(selected))
+	}
 	return &Prepared{selected: selected, err: err}
 }
 
