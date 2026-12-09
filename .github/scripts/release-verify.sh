@@ -79,10 +79,17 @@ case "$(uname -s)" in
   Linux) host_os=linux ;;
   MINGW*|MSYS*|CYGWIN*)
     host_os=windows
-    case "${PROCESSOR_ARCHITEW6432:-${PROCESSOR_ARCHITECTURE:-}}" in
-      ARM64) host_arch=arm64 ;;
-      AMD64|EM64T) host_arch=amd64 ;;
+    native_arch="$(powershell.exe -NoProfile -Command '(Get-CimInstance Win32_Processor | Select-Object -First 1).Architecture' 2>/dev/null | tr -d '\r\n')" || true
+    case "$native_arch" in
+      12) host_arch=arm64 ;;
+      9) host_arch=amd64 ;;
     esac
+    if [ -z "$host_arch" ]; then
+      case "${PROCESSOR_ARCHITEW6432:-${PROCESSOR_ARCHITECTURE:-}}" in
+        ARM64) host_arch=arm64 ;;
+        AMD64|EM64T) host_arch=amd64 ;;
+      esac
+    fi
     ;;
   *) fail "unsupported host os: $(uname -s)" ;;
 esac
