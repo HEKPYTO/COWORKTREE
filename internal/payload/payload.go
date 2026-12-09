@@ -46,10 +46,7 @@ func applyTinyMemoryPolicy(rels int) {
 		runtime.GOMAXPROCS(1)
 		debug.SetGCPercent(5)
 		debug.SetMemoryLimit(2 << 20)
-		return
 	}
-	debug.SetGCPercent(50)
-	debug.SetMemoryLimit(-1)
 }
 
 func Prepare(ctx context.Context, repo gitx.Repo, sourceRoot string) *Prepared {
