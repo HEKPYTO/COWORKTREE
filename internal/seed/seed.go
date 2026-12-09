@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"sort"
 	"strings"
 	"sync"
@@ -553,6 +554,11 @@ func Add(ctx context.Context, repoDir string, req Request) (Result, error) {
 	if qerr != nil {
 		fmt.Fprintf(logw, "coworktree: qualify: %v\n", qerr)
 		rels = nil
+	}
+	if len(rels) < 1000 {
+		if current := debug.SetMemoryLimit(-1); current > 8<<20 {
+			debug.SetMemoryLimit(8 << 20)
+		}
 	}
 	blockedFiles, blockedDirs, preflightWarnings, _ := policy.Blocked(srcRoot, rels)
 	strictWG.Wait()
