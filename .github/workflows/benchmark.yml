@@ -53,12 +53,12 @@ jobs:
           set -euo pipefail
           mkdir -p bench-artifact/oracle
           base="https://github.com/dwisiswant0/git-coworktree/releases/download/v0.1.1"
-          curl -fsSL -o bench-artifact/oracle/oracle.tar.gz \
+          curl -fsSL -o bench-artifact/oracle/git-coworktree_0.1.1_darwin_arm64.tar.gz \
             "$base/git-coworktree_0.1.1_darwin_arm64.tar.gz"
           curl -fsSL -o bench-artifact/oracle/checksums.txt \
             "$base/git-coworktree_0.1.1_checksums.txt"
           (cd bench-artifact/oracle && awk '$2 == "git-coworktree_0.1.1_darwin_arm64.tar.gz" { print }' checksums.txt | shasum -a 256 -c -)
-          tar -xzf bench-artifact/oracle/oracle.tar.gz -C bench-artifact/oracle
+          tar -xzf bench-artifact/oracle/git-coworktree_0.1.1_darwin_arm64.tar.gz -C bench-artifact/oracle
           test -x bench-artifact/oracle/git-coworktree_0.1.1_darwin_arm64/git-coworktree
       - name: Run benchmark matrix
         shell: bash
