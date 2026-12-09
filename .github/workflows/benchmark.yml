@@ -58,12 +58,12 @@ jobs:
           for attempt in $(seq 1 90); do
             load="$(sysctl -n vm.loadavg | awk '{print $2}')"
             echo "load1=$load attempt=$attempt"
-            if awk -v l="$load" 'BEGIN { exit !(l < 2.0) }'; then
+            if awk -v l="$load" 'BEGIN { exit !(l < 3.0) }'; then
               exit 0
             fi
             sleep 10
           done
-          echo "runner did not quiesce below load 2.0"
+          echo "runner did not quiesce below load 3.0"
           exit 1
       - name: Build ours
         shell: bash
