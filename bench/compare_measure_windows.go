@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"fmt"
 	"os/exec"
 	"sync"
 	"sync/atomic"
@@ -15,6 +17,7 @@ type measuredRun struct {
 	PeakRSSRaw   int64
 	PeakRSSUnit  string
 	Err          error
+	Output       string
 }
 
 func rssUnit() string { return "bytes" }
@@ -53,7 +56,7 @@ func peakWorkingSetBytes(pid int) int64 {
 	defer syscall.CloseHandle(syscall.Handle(h))
 	var pmc processMemoryCounters
 	pmc.CB = uint32(unsafe.Sizeof(pmc))
-	r, _, _ := compareGetProcessMem.Call(h, uintptr(unsafe.Pointer(&pmc)))
+	r, _, _ := compareGetProcessMem.Call(h, uintptr(unsafe.Pointer(&pmc)), uintptr(pmc.CB))
 	if r == 0 {
 		return 0
 	}
@@ -63,11 +66,15 @@ func peakWorkingSetBytes(pid int) int64 {
 func runMeasured(dir, name string, args ...string) measuredRun {
 	cmd := exec.Command(name, args...)
 	cmd.Dir = dir
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &out
 	m := measuredRun{PeakRSSUnit: rssUnit()}
 	start := time.Now()
 	if err := cmd.Start(); err != nil {
 		m.Seconds = time.Since(start)
-		m.Err = err
+		m.Err = fmt.Errorf("%w: %s", err, out.String())
+		m.Output = out.String()
 		return m
 	}
 	var mu sync.Mutex
@@ -89,6 +96,10 @@ func runMeasured(dir, name string, args ...string) measuredRun {
 	mu.Lock()
 	m.Err = waitErr
 	mu.Unlock()
+	if m.Err != nil {
+		m.Err = fmt.Errorf("%w: %s", m.Err, out.String())
+	}
+	m.Output = out.String()
 	m.PeakRSSRaw = m.PeakRSSBytes
 	m.Seconds = time.Since(start)
 	return m
