@@ -1,0 +1,100 @@
+name: Benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: Paired rounds per scenario
+        required: true
+        default: "10"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    runs-on: macos-15
+    env:
+      RUNS: ${{ inputs.runs }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: "1.27"
+      - name: Record hardware
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p bench-artifact
+          {
+            uname -a
+            sw_vers
+            echo "cpu: $(sysctl -n machdep.cpu.brand_string)"
+            echo "model: $(sysctl -n hw.model)"
+            echo "cores: $(sysctl -n hw.ncpu)"
+            echo "memory: $(sysctl -n hw.memsize)"
+            uptime
+            git rev-parse HEAD
+            go version
+            git --version
+          } | tee bench-artifact/environment.txt
+      - name: Build ours
+        shell: bash
+        run: |
+          set -euo pipefail
+          commit="$(git rev-parse --short=7 HEAD)"
+          CGO_ENABLED=0 go build -trimpath -buildvcs=false \
+            -ldflags "-s -w -X main.version=0.1.0 -X main.commit=$commit" \
+            -o bench-artifact/git-coworktree ./cmd/git-coworktree
+      - name: Download oracle
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p bench-artifact/oracle
+          gh release download v0.1.1 -R dwisiswant0/git-coworktree \
+            --pattern git-coworktree_0.1.1_darwin_arm64.tar.gz \
+            --dir bench-artifact/oracle
+          tar -xzf bench-artifact/oracle/git-coworktree_0.1.1_darwin_arm64.tar.gz \
+            -C bench-artifact/oracle
+          test -x bench-artifact/oracle/git-coworktree_0.1.1_darwin_arm64/git-coworktree
+      - name: Run benchmark matrix
+        shell: bash
+        run: |
+          set -euo pipefail
+          ours="$PWD/bench-artifact/git-coworktree"
+          oracle="$PWD/bench-artifact/oracle/git-coworktree_0.1.1_darwin_arm64/git-coworktree"
+          run_case() {
+            name="$1"
+            shift
+            set +e
+            go run ./bench -compare -runs="$RUNS" -warmup=2 \
+              -ours="$ours" -oracle="$oracle" "$@" \
+              -json="bench-artifact/$name.json" >"bench-artifact/$name.log" 2>&1
+            set -e
+            test -s "bench-artifact/$name.json"
+            jq -e '.sides | all(.[]; .work_ok and .status_clean and (.errors == 0))' \
+              "bench-artifact/$name.json" >/dev/null
+          }
+          run_case default -tracked=300 -payload=4000 -tracked-bytes=131072 -payload-bytes=32768 -sparse-bytes=52428800
+          run_case scale20 -tracked=20000 -payload=40000 -tracked-bytes=512 -payload-bytes=512 -sparse-bytes=52428800
+          run_case scale40 -tracked=20000 -payload=40000 -tracked-bytes=4096 -payload-bytes=4096 -sparse-bytes=52428800
+          run_case deep -tracked=2000 -payload=4000 -tracked-bytes=512 -payload-bytes=512 -sparse-bytes=52428800 -deep-depth=8
+          run_case concurrent -tracked=1000 -payload=2000 -tracked-bytes=512 -payload-bytes=512 -sparse-bytes=52428800 -adds=8
+          run_case size0 -tracked=30 -payload=60 -tracked-bytes=0 -payload-bytes=0 -sparse-bytes=0
+          run_case size1 -tracked=30 -payload=60 -tracked-bytes=1 -payload-bytes=1 -sparse-bytes=0
+          run_case size4k -tracked=30 -payload=60 -tracked-bytes=4096 -payload-bytes=4096 -sparse-bytes=0
+          run_case size128k -tracked=30 -payload=60 -tracked-bytes=131072 -payload-bytes=131072 -sparse-bytes=0
+          run_case size1m -tracked=20 -payload=40 -tracked-bytes=1048576 -payload-bytes=1048576 -sparse-bytes=0
+          run_case mixed -tracked=25 -payload=50 -sparse-bytes=52428800 -size-matrix
+          run_case big200k -tracked=100000 -payload=100000 -tracked-bytes=1 -payload-bytes=1 -sparse-bytes=0
+          uptime | tee bench-artifact/load-after.txt
+      - name: Upload raw benchmark artifacts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: benchmark-raw
+          path: bench-artifact/
+          if-no-files-found: error
