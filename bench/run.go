@@ -194,6 +194,9 @@ func verifyRun(src string, dest string, side string, cfg FixtureConfig) RunSampl
 		ok = ok && hashTreeEqual(filepath.Join(src, "node_modules"), filepath.Join(dest, "node_modules"))
 	}
 	sample.WorkOK = ok
+	if !ok {
+		sample.Error = fmt.Sprintf("tracked=%d/%d payload=%d/%d status_clean=%v", sample.Tracked, cfg.Tracked, sample.Payload, expectedPayloadFor(side, cfg), sample.StatusClean)
+	}
 	return sample
 }
 func hashTreeEqual(srcDir, dstDir string) bool {
