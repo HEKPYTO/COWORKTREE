@@ -31,10 +31,10 @@ Loss detail:
 
 | Scenario | Metric | Ours median | Oracle median | Ratio | Paired W/T/L |
 | --- | --- | --- | --- | --- | --- |
-| default | Disk df (B) | 159744 | 61440 | 2.0505 | 1/1/6 |
-| scale20 | Wall (s) | 3.820429 | 3.425359 | 1.1786 | 0/1/2 |
+| default | Disk df (B) | 159744 | 61440 | 2.0505 | 4/0/6 |
+| scale20 | Wall (s) | 3.820429 | 3.425359 | 1.1786 | 1/0/2 |
 | scale40 | Wall (s) | 3.800233 | 3.234306 | 1.0942 | 0/0/3 |
-| concurrent | Wall (s) | 3.714722 | 3.803772 | 1.0114 | 0/1/2 |
+| concurrent | Wall (s) | 3.714722 | 3.803772 | 1.0114 | 1/0/2 |
 | concurrent | Disk df (B) | 6615040 | 4120576 | 1.6173 | 0/0/3 |
 | size0 | Peak RSS (B) | 7929856 | 7143424 | 1.1055 | 0/0/3 |
 | size0 | Disk df (B) | 49152 | 36864 | 1.3333 | 0/0/3 |
@@ -43,7 +43,7 @@ Loss detail:
 | size4k | Peak RSS (B) | 7782400 | 7110656 | 1.1021 | 0/0/3 |
 | size4k | Disk df (B) | 57344 | 36864 | 1.5556 | 0/0/3 |
 | size128k | Peak RSS (B) | 7634944 | 7176192 | 1.0762 | 0/0/3 |
-| size128k | Disk df (B) | 53248 | 36864 | 1.4444 | 0/2/1 |
+| size128k | Disk df (B) | 53248 | 36864 | 1.4444 | 1/0/2 |
 | size1m | Peak RSS (B) | 8126464 | 7127040 | 1.1402 | 0/0/3 |
 | size1m | Disk df (B) | 45056 | 36864 | 1.2222 | 0/0/3 |
 | mixed | Peak RSS (B) | 7815168 | 7061504 | 1.0991 | 0/0/3 |
