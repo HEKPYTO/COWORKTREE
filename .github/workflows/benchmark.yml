@@ -4,9 +4,19 @@ on:
   workflow_dispatch:
     inputs:
       runs:
-        description: Paired rounds per scenario
+        description: Paired rounds for the default scenario
         required: true
         default: "10"
+        type: string
+      scenario_runs:
+        description: Paired rounds for each scale scenario
+        required: true
+        default: "3"
+        type: string
+      version:
+        description: Version embedded in the benchmark binary
+        required: true
+        default: "0.1.1"
         type: string
 
 permissions:
@@ -17,6 +27,8 @@ jobs:
     runs-on: macos-15
     env:
       RUNS: ${{ inputs.runs }}
+      SCENARIO_RUNS: ${{ inputs.scenario_runs }}
+      VERSION: ${{ inputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
@@ -45,7 +57,7 @@ jobs:
           set -euo pipefail
           commit="$(git rev-parse --short=7 HEAD)"
           CGO_ENABLED=0 go build -trimpath -buildvcs=false \
-            -ldflags "-s -w -X main.version=0.1.0 -X main.commit=$commit" \
+            -ldflags "-s -w -X main.version=$VERSION -X main.commit=$commit" \
             -o bench-artifact/git-coworktree ./cmd/git-coworktree
       - name: Download oracle
         shell: bash
@@ -68,9 +80,10 @@ jobs:
           oracle="$PWD/bench-artifact/oracle/git-coworktree"
           run_case() {
             name="$1"
-            shift
+            rounds="$2"
+            shift 2
             set +e
-            go run ./bench -compare -runs="$RUNS" -warmup=2 \
+            go run ./bench -compare -runs="$rounds" -warmup=2 \
               -ours="$ours" -oracle="$oracle" "$@" \
               -json="bench-artifact/$name.json" >"bench-artifact/$name.log" 2>&1
             set -e
@@ -78,18 +91,18 @@ jobs:
             jq -e '.sides | all(.[]; .work_ok and .status_clean and (.errors == 0))' \
               "bench-artifact/$name.json" >/dev/null
           }
-          run_case default -tracked=300 -payload=4000 -tracked-bytes=131072 -payload-bytes=32768 -sparse-bytes=52428800
-          run_case scale20 -tracked=20000 -payload=40000 -tracked-bytes=512 -payload-bytes=512 -sparse-bytes=52428800
-          run_case scale40 -tracked=20000 -payload=40000 -tracked-bytes=4096 -payload-bytes=4096 -sparse-bytes=52428800
-          run_case deep -tracked=2000 -payload=4000 -tracked-bytes=512 -payload-bytes=512 -sparse-bytes=52428800 -deep-depth=8
-          run_case concurrent -tracked=1000 -payload=2000 -tracked-bytes=512 -payload-bytes=512 -sparse-bytes=52428800 -adds=8
-          run_case size0 -tracked=30 -payload=60 -tracked-bytes=0 -payload-bytes=0 -sparse-bytes=0
-          run_case size1 -tracked=30 -payload=60 -tracked-bytes=1 -payload-bytes=1 -sparse-bytes=0
-          run_case size4k -tracked=30 -payload=60 -tracked-bytes=4096 -payload-bytes=4096 -sparse-bytes=0
-          run_case size128k -tracked=30 -payload=60 -tracked-bytes=131072 -payload-bytes=131072 -sparse-bytes=0
-          run_case size1m -tracked=20 -payload=40 -tracked-bytes=1048576 -payload-bytes=1048576 -sparse-bytes=0
-          run_case mixed -tracked=25 -payload=50 -sparse-bytes=52428800 -size-matrix
-          run_case big200k -tracked=100000 -payload=100000 -tracked-bytes=1 -payload-bytes=1 -sparse-bytes=0
+          run_case default "$RUNS" -tracked=300 -payload=4000 -tracked-bytes=131072 -payload-bytes=32768 -sparse-bytes=52428800
+          run_case scale20 "$SCENARIO_RUNS" -tracked=20000 -payload=40000 -tracked-bytes=512 -payload-bytes=512 -sparse-bytes=52428800
+          run_case scale40 "$SCENARIO_RUNS" -tracked=20000 -payload=40000 -tracked-bytes=4096 -payload-bytes=4096 -sparse-bytes=52428800
+          run_case deep "$SCENARIO_RUNS" -tracked=2000 -payload=4000 -tracked-bytes=512 -payload-bytes=512 -sparse-bytes=52428800 -deep-depth=8
+          run_case concurrent "$SCENARIO_RUNS" -tracked=1000 -payload=2000 -tracked-bytes=512 -payload-bytes=512 -sparse-bytes=52428800 -adds=8
+          run_case size0 "$SCENARIO_RUNS" -tracked=30 -payload=60 -tracked-bytes=0 -payload-bytes=0 -sparse-bytes=0
+          run_case size1 "$SCENARIO_RUNS" -tracked=30 -payload=60 -tracked-bytes=1 -payload-bytes=1 -sparse-bytes=0
+          run_case size4k "$SCENARIO_RUNS" -tracked=30 -payload=60 -tracked-bytes=4096 -payload-bytes=4096 -sparse-bytes=0
+          run_case size128k "$SCENARIO_RUNS" -tracked=30 -payload=60 -tracked-bytes=131072 -payload-bytes=131072 -sparse-bytes=0
+          run_case size1m "$SCENARIO_RUNS" -tracked=20 -payload=40 -tracked-bytes=1048576 -payload-bytes=1048576 -sparse-bytes=0
+          run_case mixed "$SCENARIO_RUNS" -tracked=25 -payload=50 -sparse-bytes=52428800 -size-matrix
+          run_case big200k "$SCENARIO_RUNS" -tracked=100000 -payload=100000 -tracked-bytes=1 -payload-bytes=1 -sparse-bytes=0
           uptime | tee bench-artifact/load-after.txt
       - name: Upload raw benchmark artifacts
         if: always()
