@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   benchmark:
-    runs-on: macos-14
+    runs-on: macos-15
     env:
       RUNS: ${{ inputs.runs }}
     steps:
