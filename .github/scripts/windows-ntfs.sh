@@ -179,9 +179,10 @@ run_add() {
   repo="$1"
   wt="$2"
   branch="$3"
+  shift 3
   ADD_OUT_FILE="$work_parent/add-stdout.txt"
   ADD_ERR_FILE="$work_parent/add-stderr.txt"
-  (cd "$repo" && git coworktree add -b "$branch" "$wt") >"$ADD_OUT_FILE" 2>"$ADD_ERR_FILE"
+  (cd "$repo" && git coworktree add "$@" -b "$branch" "$wt") >"$ADD_OUT_FILE" 2>"$ADD_ERR_FILE"
   ADD_EXIT=$?
   ADD_OUT="$(cat "$ADD_OUT_FILE")"
   echo "add branch=$branch exit=$ADD_EXIT stdout: $ADD_OUT"
@@ -225,7 +226,8 @@ echo "go: $(go version 2>&1)"
 echo "git: $(git --version 2>&1)"
 echo "os: $(powershell.exe -NoProfile -Command '[Environment]::OSVersion.VersionString' 2>&1)"
 letter="$(printf '%s' "$(winpath "$work_parent")" | cut -c1)"
-echo "work volume drive=$letter fs=$(powershell.exe -NoProfile -Command "(Get-Volume -DriveLetter '$letter' -ErrorAction SilentlyContinue).FileSystemType" 2>&1)"
+work_volume_fs="$(powershell.exe -NoProfile -Command "(Get-Volume -DriveLetter '$letter' -ErrorAction SilentlyContinue).FileSystemType" 2>&1 | tr -d '\r')"
+echo "work volume drive=$letter fs=$work_volume_fs"
 echo "windows environment:"
 run_ps "$ps_dir/env-info.ps1"
 echo "binary: $bin"
@@ -701,6 +703,40 @@ if init_repo "$lp2_repo"; then
         fi
       fi
     fi
+  fi
+else
+  fail_case "cannot init repo"
+fi
+case_name=strict-fs
+case_failed=0
+st_repo="$work_parent/strict-fs/repo"
+st_wt="$work_parent/strict-fs/wt"
+if init_repo "$st_repo"; then
+  printf 'strict\n' >"$st_repo/file.txt"
+  git -C "$st_repo" add -- file.txt &&
+    git -C "$st_repo" commit -q -m init || fail_case "fixture commit failed"
+  if [ "$case_failed" = 0 ]; then
+    run_add "$st_repo" "$st_wt" strictfs --strict
+    case "$work_volume_fs" in
+      NTFS)
+        if refused_clean "$st_repo" "$st_wt"; then
+          pass_case "strict refused unsupported copy-on-write exit=$ADD_EXIT stdout=$ADD_OUT"
+        else
+          fail_case "strict did not refuse on NTFS exit=$ADD_EXIT stdout=$ADD_OUT"
+        fi
+        ;;
+      ReFS)
+        if [ "$ADD_EXIT" -eq 0 ] && [ "$(cat "$st_wt/file.txt" 2>/dev/null)" = strict ] && check_clean "$st_wt"; then
+          pass_case "strict accepted ReFS stdout=$ADD_OUT"
+          git -C "$st_repo" worktree remove --force "$st_wt" >/dev/null 2>&1
+        else
+          fail_case "strict failed on ReFS exit=$ADD_EXIT stdout=$ADD_OUT"
+        fi
+        ;;
+      *)
+        fail_case "unexpected work volume filesystem: $work_volume_fs"
+        ;;
+    esac
   fi
 else
   fail_case "cannot init repo"
