@@ -195,6 +195,25 @@ func canonicalDir(path string) string {
 	return filepath.Clean(path)
 }
 
+func sourceAncestorUnsafe(sourceRoot, rel string) string {
+	parts := strings.Split(rel, "/")
+	if len(parts) < 2 {
+		return ""
+	}
+	cur := sourceRoot
+	for _, part := range parts[:len(parts)-1] {
+		cur = filepath.Join(cur, filepath.FromSlash(part))
+		info, err := os.Lstat(cur)
+		if err != nil {
+			return "unresolved ancestor"
+		}
+		if info.Mode()&fs.ModeSymlink != 0 || hasReparse(cur) {
+			return "symlink or reparse ancestor"
+		}
+	}
+	return ""
+}
+
 func symlinkUnsafe(sourceRoot, link string) string {
 	root := canonicalDir(sourceRoot)
 	base := canonicalDir(filepath.Dir(link))
@@ -317,6 +336,13 @@ func placeTop(ctx context.Context, eng engine.Engine, sourceRoot string, stagedT
 		}
 		return res, nil
 	}
+	if isReparse(srcTop, topInfo) {
+		fmt.Fprintf(log, "coworktree: payload: %s is a reparse point, skipping\n", top)
+		_ = os.MkdirAll(stagedTop, 0o755)
+		res.special++
+		res.absent = true
+		return res, nil
+	}
 	if !topInfo.IsDir() {
 		fmt.Fprintf(log, "coworktree: payload: %s is a special file, skipping\n", top)
 		res.special++
@@ -341,12 +367,23 @@ func placeTop(ctx context.Context, eng engine.Engine, sourceRoot string, stagedT
 		src := filepath.Join(sourceRoot, filepath.FromSlash(rel))
 		sub := rel[len(top)+1:]
 		dst := filepath.Join(stagedTop, filepath.FromSlash(sub))
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			return res, err
-		}
 		info, err := os.Lstat(src)
 		if err != nil {
 			return res, err
+		}
+		if reason := sourceAncestorUnsafe(sourceRoot, rel); reason != "" {
+			_ = os.MkdirAll(filepath.Dir(dst), 0o755)
+			fmt.Fprintf(log, "coworktree: payload: %s %s, skipping\n", rel, reason)
+			res.special++
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return res, err
+		}
+		if isReparse(src, info) {
+			fmt.Fprintf(log, "coworktree: payload: %s is a reparse point, skipping\n", rel)
+			res.special++
+			continue
 		}
 		parentDirs(rel, top, sourceDirs)
 		switch {

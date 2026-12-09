@@ -171,6 +171,25 @@ func TestPlaceWithoutIncludeFile(t *testing.T) {
 	}
 }
 
+func TestSourceAncestorUnsafeSymlink(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "real"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "real", "file.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("real", filepath.Join(root, "link")); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	if got := sourceAncestorUnsafe(root, "link/file.txt"); got == "" {
+		t.Fatal("symlink ancestor was not detected")
+	}
+	if got := sourceAncestorUnsafe(root, "real/file.txt"); got != "" {
+		t.Fatalf("safe ancestor reported %q", got)
+	}
+}
+
 func TestPlacePreservesHardlinkSymlinkExecSparse(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("symlink and mode checks require unix")
