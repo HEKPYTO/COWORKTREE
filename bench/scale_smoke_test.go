@@ -20,7 +20,16 @@ var (
 func smokeBinary(t *testing.T) string {
 	t.Helper()
 	smokeOnce.Do(func() {
-		smokePath = filepath.Join(os.TempDir(), fmt.Sprintf("git-coworktree-smoke-%d", os.Getpid()))
+		base := os.Getenv("GITHUB_WORKSPACE")
+		if base == "" {
+			base = os.TempDir()
+		}
+		dir := filepath.Join(base, ".smoke-bin")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			smokeErr = err
+			return
+		}
+		smokePath = filepath.Join(dir, fmt.Sprintf("git-coworktree-smoke-%d", os.Getpid()))
 		if runtime.GOOS == "windows" {
 			smokePath += ".exe"
 		}
