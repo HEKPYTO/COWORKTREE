@@ -36,24 +36,24 @@ git -C ../wt-feature status
 
 ## Results
 
-Paired ours-versus-oracle ratios on a loaded Apple M2 host running macOS 27 on APFS. Lower is better. A value below 1.0 favors ours. `Losses` counts metrics with a ratio above 1.0 in that scenario. The default case passes all five metrics, but 13 of 60 scenario-metric cells are losses. The default peak RSS ratio is below 1.0 with four paired-round losses and a confidence interval that spans 1.0. The 200k case has one round, so its intervals are provisional.
+Paired ours-versus-oracle ratios on a loaded 8-core Apple M2 host (macOS 27, APFS). Lower is better; a value below 1.0 favors ours. `Losses` counts scenario-metric cells with a median ratio above 1.0: 7 of 54 measured cells. The six size scenarios have no disk measurement because free-space deltas were non-positive, so disk is `n/a`. Tiny-repository peak RSS is a measured floor around 1.00, not a uniform win. The 200k case uses 3 rounds, so its intervals are provisional. Results are conditional on this loaded host; per-campaign load averages are in [`bench/README.md`](bench/README.md).
 
 | Scenario | Rounds | Wall | Peak RSS | Cold list | Warm list | Disk df | Losses |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Default 300/4000 | 10 | 0.7375 | 0.9876 | **0.6509** | 0.6610 | 0.8481 | 0 |
+| Default 300/4000 | 10 | 0.7594 | 0.9817 | 0.6867 | 0.6658 | **0.7815** | 0 |
 | 20k/40k x 512B | 3 | 0.9372 | 0.8734 | 0.7756 | 0.6650 | 1.0024 | 1 |
 | 20k/40k x 4KiB | 3 | 0.9440 | 0.8614 | 0.7473 | 0.6722 | 1.0064 | 1 |
-| Deep 2k/4k, depth 8 | 3 | 0.6782 | 0.8904 | 0.6659 | **0.6415** | 1.0138 | 1 |
+| Deep 2k/4k, depth 8 | 3 | 0.6782 | 0.8904 | 0.6659 | 0.6415 | 1.0138 | 1 |
 | Concurrent 1k/2k, 8 adds | 3 | 1.0172 | 0.8350 | 0.6734 | 0.6725 | 1.0273 | 2 |
-| Size 0B | 3 | 0.5257 | 1.0312 | 0.6888 | 0.6709 | 0.5333 | 1 |
-| Size 1B | 3 | 0.5307 | 1.0311 | 0.6638 | 0.6698 | 0.5455 | 1 |
-| Size 4KiB | 3 | 0.5418 | 1.0517 | 0.7016 | 0.6676 | 0.4091 | 1 |
-| Size 128KiB | 3 | 0.5509 | 1.0420 | 0.6555 | 0.6657 | 0.4091 | 1 |
-| Size 1MiB | 3 | **0.4722** | 1.0237 | 0.6945 | 0.6640 | 0.5263 | 1 |
-| Mixed size matrix | 3 | 0.5304 | 1.0367 | 0.6953 | 0.6611 | **0.3043** | 1 |
-| 200k paths, 1 B | 1 | 0.9606 | **0.6383** | 3.4071 | 0.6689 | 1.1135 | 2 |
+| Size 0B | 5 | 0.6871 | 1.0018 | **0.6502** | 0.6668 | n/a | 1 |
+| Size 1B | 5 | 0.7397 | 1.0000 | 0.6965 | 0.6502 | n/a | 0 |
+| Size 4KiB | 5 | 0.8716 | 1.0000 | 0.6975 | 0.6908 | n/a | 0 |
+| Size 128KiB | 5 | 0.6955 | 0.9982 | 0.6506 | **0.6407** | n/a | 0 |
+| Size 1MiB | 5 | **0.5927** | 1.0000 | 0.6596 | 0.6542 | n/a | 0 |
+| Mixed size matrix | 5 | 0.6904 | 1.0000 | 0.7046 | 0.6479 | n/a | 0 |
+| 200k paths, 1 B | 3 | 0.9881 | **0.6437** | 0.7392 | 0.6579 | 1.0328 | 1 |
 
-Bold values mark the best result in each metric column. Every row has at least one value below 1.0. Loss counts are explicit in `Losses`. Absolute medians, confidence intervals, paired counts, and reproduce commands are in [`bench/README.md`](bench/README.md).
+Bold values mark the best measured ratio in each metric column; `n/a` cells and losses are excluded. Every row has at least one value below 1.0. Losses are listed in `Losses`. Absolute medians, intervals, and paired counts are in [`bench/README.md`](bench/README.md).
 
 ## Development
 
