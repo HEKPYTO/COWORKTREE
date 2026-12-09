@@ -7,22 +7,32 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
+)
+
+var (
+	smokeOnce sync.Once
+	smokePath string
+	smokeErr  error
 )
 
 func smokeBinary(t *testing.T) string {
 	t.Helper()
-	name := fmt.Sprintf("git-coworktree-smoke-%d", os.Getpid())
-	bin := filepath.Join(os.TempDir(), name)
-	if runtime.GOOS == "windows" {
-		bin += ".exe"
+	smokeOnce.Do(func() {
+		smokePath = filepath.Join(os.TempDir(), fmt.Sprintf("git-coworktree-smoke-%d", os.Getpid()))
+		if runtime.GOOS == "windows" {
+			smokePath += ".exe"
+		}
+		build := exec.Command("go", "build", "-o", smokePath, "../cmd/git-coworktree")
+		if out, err := build.CombinedOutput(); err != nil {
+			smokeErr = fmt.Errorf("build ours: %v: %s", err, out)
+		}
+	})
+	if smokeErr != nil {
+		t.Fatal(smokeErr)
 	}
-	t.Cleanup(func() { _ = os.Remove(bin) })
-	build := exec.Command("go", "build", "-o", bin, "../cmd/git-coworktree")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build ours: %v: %s", err, out)
-	}
-	return bin
+	return smokePath
 }
 
 func smokeOracle(t *testing.T) string {

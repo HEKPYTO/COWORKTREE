@@ -125,6 +125,18 @@ func goVersion() string {
 	return runtime.Version()
 }
 
+func runTimedRetry(src string, dest string, branch string, side string, ours string, oracle string) measuredRun {
+	var m measuredRun
+	for range 3 {
+		m = runTimedSide(src, dest, branch, side, ours, oracle)
+		if m.Err == nil || !strings.Contains(m.Err.Error(), "fork/exec") {
+			return m
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return m
+}
+
 func runTimedSide(src string, dest string, branch string, side string, ours string, oracle string) measuredRun {
 	switch side {
 	case "native":
@@ -195,7 +207,8 @@ func verifyRun(src string, dest string, side string, cfg FixtureConfig) RunSampl
 	}
 	sample.WorkOK = ok
 	if !ok {
-		sample.Error = fmt.Sprintf("tracked=%d/%d payload=%d/%d status_clean=%v", sample.Tracked, cfg.Tracked, sample.Payload, expectedPayloadFor(side, cfg), sample.StatusClean)
+		_, destErr := os.Lstat(dest)
+		sample.Error = fmt.Sprintf("tracked=%d/%d payload=%d/%d status_clean=%v dest=%v", sample.Tracked, cfg.Tracked, sample.Payload, expectedPayloadFor(side, cfg), sample.StatusClean, destErr)
 	}
 	return sample
 }
@@ -307,7 +320,7 @@ func collectRuns(src string, cfg FixtureConfig, sides []SideResult, ours string,
 		if cfg.Adds <= 1 {
 			branch := fmt.Sprintf("bench-%s-%s%d", side, tag, n)
 			dest := filepath.Join(runsDir, fmt.Sprintf("%s-%s%d", side, tag, n))
-			m := runTimedSide(src, dest, branch, side, ours, oracle)
+			m := runTimedRetry(src, dest, branch, side, ours, oracle)
 			if m.Err != nil {
 				results[idx].Error = m.Err.Error()
 				fail(1)
@@ -347,7 +360,7 @@ func collectRuns(src string, cfg FixtureConfig, sides []SideResult, ours string,
 				<-start
 				branch := fmt.Sprintf("bench-%s-%s%d-%d", side, tag, n, k)
 				dest := filepath.Join(runsDir, fmt.Sprintf("%s-%s%d-%d", side, tag, n, k))
-				m := runTimedSide(src, dest, branch, side, ours, oracle)
+				m := runTimedRetry(src, dest, branch, side, ours, oracle)
 				outcomes[k] = concurrentAdd{m: m, dest: dest, branch: branch}
 				if m.Err != nil {
 					outcomes[k].sample.WorkOK = false

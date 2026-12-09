@@ -3,6 +3,8 @@
 package main
 
 import (
+	"bytes"
+	"fmt"
 	"os/exec"
 	"runtime"
 	"syscall"
@@ -15,6 +17,7 @@ type measuredRun struct {
 	PeakRSSRaw   int64
 	PeakRSSUnit  string
 	Err          error
+	Output       string
 }
 
 func rssUnit() string {
@@ -31,9 +34,15 @@ func rssMethodText() string {
 func runMeasured(dir, name string, args ...string) measuredRun {
 	cmd := exec.Command(name, args...)
 	cmd.Dir = dir
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &out
 	start := time.Now()
 	err := cmd.Run()
-	m := measuredRun{Seconds: time.Since(start), PeakRSSUnit: rssUnit(), Err: err}
+	m := measuredRun{Seconds: time.Since(start), PeakRSSUnit: rssUnit(), Output: out.String()}
+	if err != nil {
+		m.Err = fmt.Errorf("%w: %s", err, out.String())
+	}
 	if cmd.ProcessState != nil {
 		if ru, ok := cmd.ProcessState.SysUsage().(*syscall.Rusage); ok {
 			m.PeakRSSRaw = ru.Maxrss
