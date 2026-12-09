@@ -123,9 +123,6 @@ func runScaleSmoke(t *testing.T, scenario string, cfg FixtureConfig, runs, warmu
 }
 
 func TestScaleSmoke(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("benchmark smoke requires Unix command execution; Windows runtime is covered by the NTFS and ReFS jobs")
-	}
 	cfg := FixtureConfig{
 		Tracked:      24,
 		Payload:      36,
@@ -139,9 +136,6 @@ func TestScaleSmoke(t *testing.T) {
 }
 
 func TestFileSizeSmoke(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("benchmark smoke requires Unix command execution; Windows runtime is covered by the NTFS and ReFS jobs")
-	}
 	cfg := FixtureConfig{
 		Tracked:     15,
 		Payload:     20,
