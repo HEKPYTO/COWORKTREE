@@ -74,19 +74,22 @@ else
 fi
 
 host_arch=
-case "${RUNNER_ARCH:-}" in
-  ARM64) host_arch=arm64 ;;
-  X64|X86) host_arch=amd64 ;;
-esac
 case "$(uname -s)" in
   Darwin) host_os=darwin ;;
   Linux) host_os=linux ;;
   MINGW*|MSYS*|CYGWIN*)
     host_os=windows
-    case "${PROCESSOR_ARCHITEW6432:-${PROCESSOR_ARCHITECTURE:-}}" in
-      ARM64) host_arch=arm64 ;;
-      AMD64|EM64T) host_arch=amd64 ;;
+    native_arch="$(powershell.exe -NoProfile -Command '[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture' 2>/dev/null | tr -d '\r\n')" || true
+    case "$native_arch" in
+      Arm64) host_arch=arm64 ;;
+      X64) host_arch=amd64 ;;
     esac
+    if [ -z "$host_arch" ]; then
+      case "${PROCESSOR_ARCHITEW6432:-${PROCESSOR_ARCHITECTURE:-}}" in
+        ARM64) host_arch=arm64 ;;
+        AMD64|EM64T) host_arch=amd64 ;;
+      esac
+    fi
     ;;
   *) fail "unsupported host os: $(uname -s)" ;;
 esac
