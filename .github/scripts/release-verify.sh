@@ -74,6 +74,10 @@ else
 fi
 
 host_arch=
+case "${RUNNER_ARCH:-}" in
+  ARM64) host_arch=arm64 ;;
+  X64|X86) host_arch=amd64 ;;
+esac
 case "$(uname -s)" in
   Darwin) host_os=darwin ;;
   Linux) host_os=linux ;;
