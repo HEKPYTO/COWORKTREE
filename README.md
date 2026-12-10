@@ -12,6 +12,7 @@
 - Adaptive qualification. Seeding uses sequential or parallel path qualification based on repository size and selected path count.
 - Exact tracked directory clone. Complete tracked directories are cloned as one unit and the staged tree is verified before use.
 - Coalesced index verification. The fast path batches index stat and verification, then refreshes the index when entries differ.
+- Filesystem fast paths. `check-attr` and the `rev-parse` pair are skipped when the filesystem and config prove they cannot change the result; any doubt falls back to spawning them.
 - Escaping symlink policy. Payload symlinks that resolve outside the worktree are skipped. A directory clone is disqualified when a selected path escapes.
 - Case-collision refusal. An add stops before creating a worktree when tracked paths collide on a case-insensitive filesystem.
 - Supported `add` flags: `-b`, `-B`, `--detach`, `-f`, `--force`, `--strict`, `--no-fast-index`, an optional commit, and a path. Other flags and subcommands pass through to native git.
@@ -56,6 +57,17 @@ Seventeen of 60 metric cells lose. `deep` and `200k` pass all five median gates;
 | 200k paths, 1 B | 3 | 0.9624 | **0.5413** | 0.9272 | 0.7112 | 0.9989 | 0 |
 
 Bold values mark the lowest ratio in each metric column. `Losses` counts median ratios above 1.0 in that scenario. The default disk loss is 159744 bytes against 61440 for oracle; the small-repository disk losses are 8 KiB to 20 KiB; the concurrent disk loss is 6615040 against 4120576 bytes.
+
+### Local paired results, 2026-12-09
+
+Local darwin/arm64, 8 cores, APFS, Git 2.56.1, Go 1.27.4, paired ours-versus-oracle on the same generated fixtures as the hosted default and scale scenarios above. Default ran 30 paired rounds after 5 warmups; scale ran 10 paired rounds after 2 warmups. Side order was counterbalanced, each run used a fresh destination and branch, and the harness verified clean status, file counts, and content hashes per add (protocol in [`bench/README.md`](bench/README.md)). One-minute load was 3.94 before the default run and 4.35 after; scale load rose from 4.13 to 7.64 during its run, so scale ran under rising external load. Lower is better; `Pass` means every median ratio is at or below 1.0.
+
+| Scenario | Rounds | Wall | Peak RSS | Cold list | Warm list | Disk df | Pass |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Default 300/4000 | 30 | **0.6540** | 0.9722 | **0.6509** | 0.6298 | **0.8434** | yes |
+| Scale 20k/40k x 512B | 10 | 0.6933 | **0.7659** | 0.6837 | **0.6228** | 0.9581 | yes |
+
+Bold values mark the lowest ratio in each column of this local table. Residual near-1 medians remain default peak RSS at 0.9722 and scale disk at 0.9581.
 
 ## Development
 

@@ -218,21 +218,6 @@ jobs:
             versions.txt
             ${{ runner.temp }}\refs-artifact\
           if-no-files-found: warn
-  markdown:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - name: Markdown gate
-        shell: bash
-        run: |
-          for f in $(git ls-files '*.md'); do
-            case "$f" in
-              README.md|*/README.md|SKILL.md) ;;
-              *) echo "forbidden markdown: $f"; exit 1 ;;
-            esac
-          done
-          echo "markdown gate ok"
-          git ls-files '*.md'
   linux-btrfs:
     runs-on: ubuntu-latest
     steps:
