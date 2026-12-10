@@ -25,6 +25,7 @@ type Options struct {
 	Strict     bool
 	Log        io.Writer
 	Prepared   *Prepared
+	AssumeDirs []string
 }
 
 type Result struct {
@@ -535,31 +536,69 @@ func symlinkBelow(destRoot string, rel string) bool {
 	return false
 }
 
+type Staged struct {
+	done      bool
+	stageRoot string
+	entries   []string
+	tops      map[string]stagedTopInfo
+	groups    map[string]string
+	venvRoots []string
+	selected  []string
+	res       Result
+}
+
+type stagedTopInfo struct {
+	tr        topResult
+	cloneRels []string
+	stagedTop string
+}
+
 func Place(ctx context.Context, repo gitx.Repo, opts Options) (Result, error) {
+	st, res, err := StagePlace(ctx, repo, opts)
+	if err != nil {
+		if st != nil && st.stageRoot != "" {
+			os.RemoveAll(st.stageRoot)
+		}
+		return res, err
+	}
+	return CommitPlace(ctx, opts, st)
+}
+
+func StagePlace(ctx context.Context, repo gitx.Repo, opts Options) (*Staged, Result, error) {
 	log := opts.Log
 	if log == nil {
 		log = io.Discard
 	}
-	res := Result{Mode: engine.Reflinked}
+	st := &Staged{res: Result{Mode: engine.Reflinked}, tops: map[string]stagedTopInfo{}}
+	res := &st.res
 	if err := ctx.Err(); err != nil {
-		return res, err
+		return st, *res, err
 	}
 	prep := opts.Prepared
 	if prep == nil {
 		prep = Prepare(ctx, repo, opts.SourceRoot)
 	}
 	if prep.missing {
-		return res, nil
+		st.done = true
+		return st, *res, nil
 	}
 	if prep.err != nil {
-		return res, prep.err
+		return st, *res, prep.err
 	}
 	selected := prep.selected
+	st.selected = selected
 	if len(selected) == 0 {
-		return res, nil
+		st.done = true
+		return st, *res, nil
 	}
 	byEntry := map[string][]string{}
 	destCache := map[string]destKind{}
+	for _, d := range opts.AssumeDirs {
+		parts := strings.Split(d, "/")
+		for i := range parts {
+			destCache[strings.Join(parts[:i+1], "/")] = destDir
+		}
+	}
 	var entries []string
 	for _, rel := range selected {
 		entry, ok, blocked := entryRootFor(opts.DestRoot, rel, destCache)
@@ -567,7 +606,7 @@ func Place(ctx context.Context, repo gitx.Repo, opts Options) (Result, error) {
 			fmt.Fprintf(log, "coworktree: payload: %s under destination symlink, skipping\n", rel)
 			res.Skipped++
 			if opts.Strict {
-				return res, fmt.Errorf("payload: %s under destination symlink", rel)
+				return st, *res, fmt.Errorf("payload: %s under destination symlink", rel)
 			}
 			continue
 		}
@@ -582,20 +621,21 @@ func Place(ctx context.Context, repo gitx.Repo, opts Options) (Result, error) {
 		byEntry[entry] = append(byEntry[entry], rel)
 	}
 	sort.Strings(entries)
-	venvRoots := findVenvRoots(selected)
+	st.entries = entries
+	st.venvRoots = findVenvRoots(selected)
+	venvRoots := st.venvRoots
 	eng := engine.New()
 	stageRoot, err := os.MkdirTemp(opts.DestRoot, ".coworktree-stage-*")
 	if err != nil {
-		return res, err
+		return st, *res, err
 	}
-	defer os.RemoveAll(stageRoot)
-	groups := map[string]string{}
+	st.stageRoot = stageRoot
+	st.groups = map[string]string{}
 	groupModes := map[string]engine.Mode{}
 	for _, top := range entries {
 		if err := ctx.Err(); err != nil {
-			return res, err
+			return st, *res, err
 		}
-		destTop := filepath.Join(opts.DestRoot, filepath.FromSlash(top))
 		var cloneRels []string
 		for _, rel := range byEntry[top] {
 			if !underAnyRoot(rel, venvRoots) {
@@ -610,18 +650,18 @@ func Place(ctx context.Context, repo gitx.Repo, opts Options) (Result, error) {
 			fmt.Fprintf(log, "coworktree: payload: %s failed: %v\n", top, err)
 			res.Skipped += len(cloneRels)
 			if opts.Strict {
-				return res, err
+				return st, *res, err
 			}
 			continue
 		}
-		tr, err := placeTop(ctx, eng, opts.SourceRoot, stagedTop, top, cloneRels, groups, groupModes, len(selected), log)
+		tr, err := placeTop(ctx, eng, opts.SourceRoot, stagedTop, top, cloneRels, st.groups, groupModes, len(selected), log)
 		res.Skipped += tr.special
 		if err != nil {
 			os.RemoveAll(stagedTop)
 			fmt.Fprintf(log, "coworktree: payload: %s failed: %v\n", top, err)
 			res.Skipped += len(cloneRels)
 			if opts.Strict {
-				return res, err
+				return st, *res, err
 			}
 			continue
 		}
@@ -629,30 +669,145 @@ func Place(ctx context.Context, repo gitx.Repo, opts Options) (Result, error) {
 			os.RemoveAll(stagedTop)
 			continue
 		}
-		if err := os.Rename(stagedTop, destTop); err != nil {
-			if _, serr := os.Lstat(destTop); serr == nil {
-				fmt.Fprintf(log, "coworktree: payload: %s exists, skipping\n", top)
-				res.Skipped += len(cloneRels)
-				os.RemoveAll(stagedTop)
+		st.tops[top] = stagedTopInfo{tr: tr, cloneRels: cloneRels, stagedTop: stagedTop}
+	}
+	return st, *res, nil
+}
+
+func assumedDirsReal(destRoot string, assumed []string, rels []string) bool {
+	if len(assumed) == 0 || len(rels) == 0 {
+		return true
+	}
+	assumedSet := make(map[string]struct{}, len(assumed))
+	for _, d := range assumed {
+		assumedSet[d] = struct{}{}
+	}
+	relevant := make(map[string]struct{})
+	for _, rel := range rels {
+		for p := rel; ; {
+			if _, ok := assumedSet[p]; ok {
+				relevant[p] = struct{}{}
+			}
+			i := strings.LastIndexByte(p, '/')
+			if i < 0 {
+				break
+			}
+			p = p[:i]
+		}
+	}
+	for d := range relevant {
+		info, err := os.Lstat(filepath.Join(destRoot, filepath.FromSlash(d)))
+		if err != nil || info.Mode()&fs.ModeSymlink != 0 || !info.IsDir() {
+			return false
+		}
+	}
+	return true
+}
+
+func CommitPlace(ctx context.Context, opts Options, st *Staged) (Result, error) {
+	log := opts.Log
+	if log == nil {
+		log = io.Discard
+	}
+	res := st.res
+	if st.done || st.stageRoot == "" {
+		return res, nil
+	}
+	defer os.RemoveAll(st.stageRoot)
+	for _, top := range st.entries {
+		info, ok := st.tops[top]
+		if !ok {
+			continue
+		}
+		destTop := filepath.Join(opts.DestRoot, filepath.FromSlash(top))
+		assumedDiverged := len(opts.AssumeDirs) > 0 && !assumedDirsReal(opts.DestRoot, opts.AssumeDirs, info.cloneRels)
+		var renameErr error
+		if assumedDiverged {
+			renameErr = fmt.Errorf("payload: assumed destination dir changed for %s", top)
+		} else {
+			renameErr = os.Rename(info.stagedTop, destTop)
+		}
+		if renameErr != nil {
+			if assumedDiverged {
+				os.RemoveAll(info.stagedTop)
+			}
+			if _, serr := os.Lstat(destTop); serr == nil || assumedDiverged {
+				rel0 := info.cloneRels[0]
+				if _, _, blocked := entryRootFor(opts.DestRoot, rel0, map[string]destKind{}); blocked {
+					fmt.Fprintf(log, "coworktree: payload: %s under destination symlink, skipping\n", rel0)
+					res.Skipped += len(info.cloneRels)
+					os.RemoveAll(info.stagedTop)
+					if opts.Strict {
+						return res, fmt.Errorf("payload: %s under destination symlink", rel0)
+					}
+					continue
+				}
+				os.RemoveAll(info.stagedTop)
+				fbByEntry := map[string][]string{}
+				var fbEntries []string
+				fbCache := map[string]destKind{}
+				for _, rel := range info.cloneRels {
+					entry, ok2, blocked2 := entryRootFor(opts.DestRoot, rel, fbCache)
+					if blocked2 {
+						fmt.Fprintf(log, "coworktree: payload: %s under destination symlink, skipping\n", rel)
+						res.Skipped++
+						if opts.Strict {
+							return res, fmt.Errorf("payload: %s under destination symlink", rel)
+						}
+						continue
+					}
+					if !ok2 {
+						fmt.Fprintf(log, "coworktree: payload: %s exists, skipping\n", rel)
+						res.Skipped++
+						continue
+					}
+					if _, exists := fbByEntry[entry]; !exists {
+						fbEntries = append(fbEntries, entry)
+					}
+					fbByEntry[entry] = append(fbByEntry[entry], rel)
+				}
+				sort.Strings(fbEntries)
+				fbGroups := map[string]string{}
+				fbModes := map[string]engine.Mode{}
+				for _, entry := range fbEntries {
+					entryDest := filepath.Join(opts.DestRoot, filepath.FromSlash(entry))
+					tr, err := placeTop(ctx, engine.New(), opts.SourceRoot, entryDest, entry, fbByEntry[entry], fbGroups, fbModes, len(st.selected), log)
+					if err != nil {
+						fmt.Fprintf(log, "coworktree: payload: %s failed: %v\n", entry, err)
+						res.Skipped += len(fbByEntry[entry])
+						if opts.Strict {
+							return res, err
+						}
+						continue
+					}
+					if tr.absent {
+						continue
+					}
+					res.Files += tr.files
+					res.Bytes += tr.bytes
+					if tr.mode == engine.FullCopy {
+						res.Mode = engine.FullCopy
+					}
+				}
 				continue
 			}
-			os.RemoveAll(stagedTop)
-			fmt.Fprintf(log, "coworktree: payload: %s failed: %v\n", top, err)
-			res.Skipped += len(cloneRels)
+			os.RemoveAll(info.stagedTop)
+			fmt.Fprintf(log, "coworktree: payload: %s failed: %v\n", top, renameErr)
+			res.Skipped += len(info.cloneRels)
 			if opts.Strict {
-				return res, err
+				return res, renameErr
 			}
 			continue
 		}
-		updateGroups(groups, stagedTop, destTop)
-		res.Files += tr.files
-		res.Bytes += tr.bytes
-		if tr.mode == engine.FullCopy {
+		updateGroups(st.groups, info.stagedTop, destTop)
+		res.Files += info.tr.files
+		res.Bytes += info.tr.bytes
+		if info.tr.mode == engine.FullCopy {
 			res.Mode = engine.FullCopy
 		}
 	}
-	for _, venvRoot := range venvRoots {
-		for _, rel := range selected {
+	for _, venvRoot := range st.venvRoots {
+		for _, rel := range st.selected {
 			if underRoot(rel, venvRoot) {
 				res.Skipped++
 			}
@@ -736,58 +891,96 @@ func qualifyDirCloneParallel(ctx context.Context, eng engine.Engine, sourceRoot,
 	if len(jobs) != len(expected) {
 		return false, 0, 0, nil, nil
 	}
-	infos := make([]fs.FileInfo, len(jobs))
-	errs := make([]error, len(jobs))
-	workers := runtime.GOMAXPROCS(0) * 2
-	if workers > len(jobs) {
-		workers = len(jobs)
+	type qualStat struct {
+		size      int64
+		regular   bool
+		symlink   bool
+		hardID    string
+		hardLinks uint64
+		hardOK    bool
+		failed    bool
 	}
-	if workers > 0 {
-		ch := make(chan int)
-		var wg sync.WaitGroup
-		for range workers {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				for idx := range ch {
-					if cerr := ctx.Err(); cerr != nil {
-						errs[idx] = cerr
-						continue
+	stats := make([]qualStat, len(jobs))
+	workers := runtime.GOMAXPROCS(0) * 2
+	if workers > 2048 {
+		workers = 2048
+	}
+	for batchStart := 0; batchStart < len(jobs); batchStart += 2048 {
+		batchEnd := batchStart + 2048
+		if batchEnd > len(jobs) {
+			batchEnd = len(jobs)
+		}
+		if workers > 1 && batchEnd-batchStart > 1 {
+			ch := make(chan int)
+			var wg sync.WaitGroup
+			for range workers {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					for idx := range ch {
+						if cerr := ctx.Err(); cerr != nil {
+							stats[idx].failed = true
+							continue
+						}
+						info, err := jobs[idx].d.Info()
+						if err != nil {
+							stats[idx].failed = true
+							continue
+						}
+						st := qualStat{size: info.Size(), regular: info.Mode().IsRegular(), symlink: info.Mode()&fs.ModeSymlink != 0}
+						if st.regular {
+							st.hardID, st.hardLinks, st.hardOK = engine.HardlinkID(eng, jobs[idx].path, info)
+						}
+						stats[idx] = st
 					}
-					infos[idx], errs[idx] = jobs[idx].d.Info()
+				}()
+			}
+			for idx := batchStart; idx < batchEnd; idx++ {
+				ch <- idx
+			}
+			close(ch)
+			wg.Wait()
+		} else {
+			for idx := batchStart; idx < batchEnd; idx++ {
+				if cerr := ctx.Err(); cerr != nil {
+					stats[idx].failed = true
+					continue
 				}
-			}()
+				info, err := jobs[idx].d.Info()
+				if err != nil {
+					stats[idx].failed = true
+					continue
+				}
+				st := qualStat{size: info.Size(), regular: info.Mode().IsRegular(), symlink: info.Mode()&fs.ModeSymlink != 0}
+				if st.regular {
+					st.hardID, st.hardLinks, st.hardOK = engine.HardlinkID(eng, jobs[idx].path, info)
+				}
+				stats[idx] = st
+			}
 		}
-		for idx := range jobs {
-			ch <- idx
-		}
-		close(ch)
-		wg.Wait()
 	}
 	if cerr := ctx.Err(); cerr != nil {
 		return false, 0, 0, nil, cerr
 	}
 	matched := 0
 	for idx, job := range jobs {
-		if errs[idx] != nil {
+		st := stats[idx]
+		if st.failed {
 			return false, 0, 0, nil, nil
 		}
-		info := infos[idx]
 		matched++
-		if info.Mode().IsRegular() {
+		if st.regular {
 			files++
-			total += info.Size()
-			if id, links, ok := engine.HardlinkID(eng, job.path, info); ok {
-				if links > 1 {
-					if _, exists := groups[id]; exists {
-						return false, 0, 0, nil, nil
-					}
-					hard[id] = append(hard[id], job.slash)
+			total += st.size
+			if st.hardOK && st.hardLinks > 1 {
+				if _, exists := groups[st.hardID]; exists {
+					return false, 0, 0, nil, nil
 				}
+				hard[st.hardID] = append(hard[st.hardID], job.slash)
 			}
 			continue
 		}
-		if info.Mode()&fs.ModeSymlink != 0 {
+		if st.symlink {
 			continue
 		}
 		return false, 0, 0, nil, nil

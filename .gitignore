@@ -7,3 +7,5 @@
 !SKILL.md
 !LICENSE
 docs/
+.verify/
+.gate/

@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"coworktree/internal/gitx"
@@ -130,7 +132,7 @@ func HasPruneExtension(args []string) bool {
 }
 
 func EvaluatePrune(ctx context.Context, dir string, opts PruneOptions, now time.Time) ([]PruneVerdict, error) {
-	rows, err := List(ctx, dir)
+	rows, err := list(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
@@ -138,28 +140,32 @@ func EvaluatePrune(ctx context.Context, dir string, opts PruneOptions, now time.
 		return nil, nil
 	}
 	mainRepo := gitx.New(rows[0].Path)
-	var verdicts []PruneVerdict
-	for i, row := range rows {
-		if i == 0 || row.Bare {
-			continue
-		}
+	type result struct {
+		v       PruneVerdict
+		include bool
+		err     error
+	}
+	eval := func(row Row) result {
 		v := PruneVerdict{Row: row}
 		info, serr := os.Stat(row.Path)
 		if serr != nil {
 			v.Verdict = "refused"
 			v.Reason = "missing"
-			verdicts = append(verdicts, v)
-			continue
+			return result{v: v, include: true}
+		}
+		if row.Locked {
+			v.Verdict = "refused"
+			v.Reason = "locked"
+			return result{v: v, include: true}
 		}
 		status, serr := gitx.New(row.Path).Output(ctx, "status", "--porcelain")
 		if serr != nil {
-			return nil, serr
+			return result{err: serr}
 		}
 		if strings.TrimSpace(string(status)) != "" {
 			v.Verdict = "refused"
 			v.Reason = "dirty"
-			verdicts = append(verdicts, v)
-			continue
+			return result{v: v, include: true}
 		}
 		var fails []string
 		var matched []string
@@ -175,7 +181,7 @@ func EvaluatePrune(ctx context.Context, dir string, opts PruneOptions, now time.
 			if row.Head != "" {
 				merged, serr = mainRepo.IsAncestor(ctx, row.Head)
 				if serr != nil {
-					return nil, serr
+					return result{err: serr}
 				}
 			}
 			if merged {
@@ -201,7 +207,36 @@ func EvaluatePrune(ctx context.Context, dir string, opts PruneOptions, now time.
 				v.Reason = "dry-run"
 			}
 		}
-		verdicts = append(verdicts, v)
+		return result{v: v, include: true}
+	}
+	results := make([]result, len(rows))
+	workers := runtime.NumCPU()
+	if workers < 1 {
+		workers = 1
+	}
+	sem := make(chan struct{}, workers)
+	var wg sync.WaitGroup
+	for i, row := range rows {
+		if i == 0 || row.Bare {
+			continue
+		}
+		wg.Add(1)
+		go func(i int, row Row) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			results[i] = eval(row)
+		}(i, row)
+	}
+	wg.Wait()
+	var verdicts []PruneVerdict
+	for i := range rows {
+		if results[i].err != nil {
+			return nil, results[i].err
+		}
+		if results[i].include {
+			verdicts = append(verdicts, results[i].v)
+		}
 	}
 	return verdicts, nil
 }

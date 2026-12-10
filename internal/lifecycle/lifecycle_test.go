@@ -64,6 +64,23 @@ func TestParsePorcelainZ(t *testing.T) {
 	}
 }
 
+func TestParsePorcelainZLocked(t *testing.T) {
+	data := []byte("worktree /tmp/locked1\x00HEAD 0123456789abcdef\x00branch refs/heads/locked1\x00locked\x00\x00worktree /tmp/locked2\x00HEAD fedcba9876543210\x00branch refs/heads/locked2\x00locked some reason\x00\x00worktree /tmp/open\x00HEAD 1111111111111111\x00branch refs/heads/open\x00\x00")
+	rows := ParsePorcelainZ(data)
+	if len(rows) != 3 {
+		t.Fatalf("rows = %d want 3", len(rows))
+	}
+	if !rows[0].Locked || rows[0].Path != "/tmp/locked1" || rows[0].Branch != "locked1" || rows[0].Head != "0123456789abcdef" {
+		t.Fatalf("row0 = %+v", rows[0])
+	}
+	if !rows[1].Locked || rows[1].Path != "/tmp/locked2" || rows[1].Branch != "locked2" || rows[1].Head != "fedcba9876543210" {
+		t.Fatalf("row1 = %+v", rows[1])
+	}
+	if rows[2].Locked {
+		t.Fatalf("row2 = %+v", rows[2])
+	}
+}
+
 func TestListSizesCoworktreeFixture(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not on PATH")

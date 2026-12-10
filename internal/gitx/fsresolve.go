@@ -142,13 +142,34 @@ func (r Repo) hasEnvOverride() bool {
 		}
 	}
 	for _, e := range r.Env {
-		for _, key := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"} {
+		if strings.HasPrefix(e, "GIT_CONFIG") {
+			return true
+		}
+		for _, key := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"} {
 			if strings.HasPrefix(e, key+"=") {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+func commonDirFast(gitDir string) (string, bool) {
+	data, err := os.ReadFile(filepath.Join(gitDir, "commondir"))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return gitDir, true
+		}
+		return "", false
+	}
+	target := strings.TrimSpace(string(data))
+	if target == "" {
+		return "", false
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(gitDir, target)
+	}
+	return filepath.Clean(target), true
 }
 
 func commonDirOf(gitDir string) string {

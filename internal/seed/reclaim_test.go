@@ -288,3 +288,41 @@ func TestBranchWouldBeCreated(t *testing.T) {
 		}
 	}
 }
+
+func TestReclaimTornMarkerPreservesPreexistingDestination(t *testing.T) {
+	cases := []struct {
+		name   string
+		marker string
+	}{
+		{"empty", ""},
+		{"mode_only", "N\n"},
+		{"garbled_existed", "N\nx\nvictimbr\n"},
+		{"unknown_mode", "X\n0\nvictimbr\n"},
+		{"truncated_existed", "N\n1"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := makeRepo(t)
+			dst := filepath.Join(t.TempDir(), "wt-torn")
+			runGit(t, repo, "branch", "victimbr", "HEAD")
+			writeFile(t, filepath.Join(dst, "sentinel.txt"), "keep\n")
+			if err := os.WriteFile(seedingMarkerPath(dst), []byte(tc.marker), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			reclaimAbandonedSeed(context.Background(), gitx.New(repo), dst)
+			data, err := os.ReadFile(filepath.Join(dst, "sentinel.txt"))
+			if err != nil {
+				t.Fatalf("pre-existing destination lost: %v", err)
+			}
+			if string(data) != "keep\n" {
+				t.Fatalf("pre-existing destination mutated: %q", data)
+			}
+			if out := runGit(t, repo, "branch", "--list", "victimbr"); strings.TrimSpace(out) == "" {
+				t.Fatal("branch deleted by reclaim of torn marker")
+			}
+			if _, err := os.Stat(seedingMarkerPath(dst)); err != nil {
+				t.Fatalf("torn marker must be left in place: %v", err)
+			}
+		})
+	}
+}
