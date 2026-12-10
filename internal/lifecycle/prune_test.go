@@ -147,6 +147,37 @@ func TestPruneDryRunAgeAndSize(t *testing.T) {
 	}
 }
 
+func TestPruneRefusesLocked(t *testing.T) {
+	repo, merged, _, _ := pruneFixture(t)
+	runGit(t, repo, "worktree", "lock", merged)
+	old := time.Now().Add(-72 * time.Hour)
+	if err := os.Chtimes(merged, old, old); err != nil {
+		t.Fatal(err)
+	}
+	verdicts, err := EvaluatePrune(context.Background(), repo, PruneOptions{DryRun: true, Merged: true, HasAge: true, OlderThan: 24 * time.Hour}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := verdictFor(t, verdicts, merged); v.Verdict != "refused" || v.Reason != "locked" {
+		t.Fatalf("locked verdict = %+v want refused/locked", v)
+	}
+}
+
+func TestPruneDryRunPopulatesSizesWithoutSizeCriterion(t *testing.T) {
+	repo, merged, _, _ := pruneFixture(t)
+	verdicts, err := EvaluatePrune(context.Background(), repo, PruneOptions{DryRun: true, HasAge: true, OlderThan: 24 * time.Hour}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := verdictFor(t, verdicts, merged)
+	if v.Verdict != "candidate" {
+		t.Fatalf("age-only verdict = %+v want candidate", v)
+	}
+	if v.Row.Disk <= 0 || v.Row.Apparent <= 0 {
+		t.Fatalf("age-only sizes = apparent %d disk %d, want both > 0", v.Row.Apparent, v.Row.Disk)
+	}
+}
+
 func TestPruneMergedRootsAtMainWorktree(t *testing.T) {
 	_, merged, _, unmerged := pruneFixture(t)
 	verdicts, err := EvaluatePrune(context.Background(), unmerged, PruneOptions{DryRun: true, Merged: true}, time.Now())

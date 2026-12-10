@@ -2,12 +2,15 @@ package policy
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+
+	"coworktree/internal/gitx"
 )
 
 func runGit(t *testing.T, dir string, args ...string) {
@@ -196,5 +199,126 @@ func TestInspectDestFilesystemForMissingPath(t *testing.T) {
 	}
 	if rep.DestFS == "" || rep.DestFS == "unknown" {
 		t.Fatalf("dest fs for missing path = %q", rep.DestFS)
+	}
+}
+
+func TestQualifiedDeletedGitattributesFailsClosed(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	dir := t.TempDir()
+	runGit(t, dir, "init", "-q")
+	runGit(t, dir, "config", "user.email", "test@example.invalid")
+	runGit(t, dir, "config", "user.name", "Test")
+	if err := os.WriteFile(filepath.Join(dir, "tracked.txt"), []byte("tracked\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".gitattributes"), []byte("*.txt filter=custom\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, dir, "add", "-A")
+	runGit(t, dir, "commit", "-q", "-m", "init")
+	if err := os.Remove(filepath.Join(dir, ".gitattributes")); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Qualified(context.Background(), gitx.New(dir), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("Qualified = %v, want [] (index .gitattributes filter=custom must exclude tracked.txt via spawn check-attr)", got)
+	}
+}
+
+func TestBlockedParallelOrder(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	root := t.TempDir()
+	var qualified []string
+	for i := 0; i < 70; i++ {
+		name := fmt.Sprintf("f%02d.txt", i)
+		qualified = append(qualified, name)
+		if i != 10 && i != 65 {
+			if err := os.WriteFile(filepath.Join(root, name), []byte("x\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if i == 3 && runtime.GOOS != "windows" {
+			if err := os.Symlink("f00.txt", filepath.Join(root, "link.txt")); err != nil {
+				t.Fatal(err)
+			}
+			qualified = append(qualified, "link.txt")
+		}
+		if i == 5 && runtime.GOOS != "windows" {
+			sub := filepath.Join(root, "sub")
+			if err := os.MkdirAll(sub, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(sub, "ro.txt"), []byte("x\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(sub, 0o555); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(sub, 0o755) })
+			qualified = append(qualified, "sub/ro.txt")
+		}
+	}
+	files, dirs, warnings, err := Blocked(root, qualified)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want []string
+	if runtime.GOOS != "windows" {
+		want = append(want, "source directory not owner-writable: sub")
+	}
+	want = append(want, "cannot inspect source path: f10.txt", "cannot inspect source path: f65.txt")
+	if len(warnings) != len(want) {
+		t.Fatalf("warnings = %v, want %v", warnings, want)
+	}
+	for i := range want {
+		if warnings[i] != want[i] {
+			t.Fatalf("warnings = %v, want %v", warnings, want)
+		}
+	}
+	if len(files) != 0 {
+		t.Fatalf("files = %v, want empty", files)
+	}
+	if runtime.GOOS != "windows" && !dirs["sub"] {
+		t.Fatal("readonly subdir must be blocked")
+	}
+}
+
+func TestQualifiedManyFiles(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	dir := t.TempDir()
+	runGit(t, dir, "init", "-q")
+	runGit(t, dir, "config", "user.email", "test@example.invalid")
+	runGit(t, dir, "config", "user.name", "Test")
+	var want []string
+	for i := 0; i < 70; i++ {
+		name := fmt.Sprintf("f%02d.txt", i)
+		want = append(want, name)
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runGit(t, dir, "add", "-A")
+	runGit(t, dir, "commit", "-q", "-m", "init")
+	got, err := Qualified(context.Background(), gitx.New(dir), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != len(want) {
+		t.Fatalf("Qualified len = %d (%v), want %d", len(got), got, len(want))
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("Qualified[%d] = %q, want %q (all: %v)", i, got[i], want[i], got)
+		}
 	}
 }

@@ -4,8 +4,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 )
 
 const minDirCloneFiles = 128
@@ -161,7 +164,12 @@ func qualifyDirCloneTop(e Engine, srcRoot, top string, rels []string) (map[strin
 	}
 	groups := map[string][]string{}
 	srcTop := filepath.Join(srcRoot, filepath.FromSlash(top))
-	matched := 0
+	type qualJob struct {
+		path string
+		sub  string
+		d    fs.DirEntry
+	}
+	var jobs []qualJob
 	err := filepath.WalkDir(srcTop, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -177,18 +185,56 @@ func qualifyDirCloneTop(e Engine, srcRoot, top string, rels []string) (map[strin
 		if _, ok := expected[sub]; !ok {
 			return fs.ErrNotExist
 		}
-		info, err := d.Info()
-		if err != nil || !info.Mode().IsRegular() {
-			return fs.ErrInvalid
-		}
-		expected[sub] = info.Size()
-		if id, links, ok := HardlinkID(e, path, info); ok && links > 1 {
-			groups[id] = append(groups[id], prefix+sub)
-		}
-		matched++
+		jobs = append(jobs, qualJob{path: path, sub: sub, d: d})
 		return nil
 	})
-	if err != nil || matched != expectedCount {
+	if err != nil || len(jobs) != expectedCount {
+		return nil, nil, false
+	}
+	type qualStat struct {
+		size   int64
+		info   fs.FileInfo
+		failed bool
+	}
+	stats := make([]qualStat, len(jobs))
+	workers := runtime.GOMAXPROCS(0) * 2
+	if workers > len(jobs) {
+		workers = len(jobs)
+	}
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				i := int(next.Add(1) - 1)
+				if i >= len(jobs) {
+					return
+				}
+				info, err := jobs[i].d.Info()
+				if err != nil || !info.Mode().IsRegular() {
+					stats[i].failed = true
+					continue
+				}
+				stats[i].size = info.Size()
+				stats[i].info = info
+			}
+		}()
+	}
+	wg.Wait()
+	matched := 0
+	for i, job := range jobs {
+		if stats[i].failed {
+			return nil, nil, false
+		}
+		expected[job.sub] = stats[i].size
+		if id, links, ok := HardlinkID(e, job.path, stats[i].info); ok && links > 1 {
+			groups[id] = append(groups[id], prefix+job.sub)
+		}
+		matched++
+	}
+	if matched != expectedCount {
 		return nil, nil, false
 	}
 	return expected, groups, true

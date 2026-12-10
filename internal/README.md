@@ -10,16 +10,23 @@ each add, so concurrent adds to one destination have a single winner
 while distinct destinations proceed in parallel (covered by a
 distinct-path soak test). A hard kill mid-add can leave the seeding
 marker plus a locked admin record; the next add to that destination
-reclaims them. All packages are internal to this module. See the
+reclaims them when the marker is well-formed (mode `N`/`F`/`C`,
+existed flag `0` or `1`, three newline-terminated lines). A torn or
+invalid marker fails closed: reclaim touches nothing and leaves the
+marker in place. Markers are written atomically via a temporary file
+and rename in the destination directory. All packages are internal
+to this module. See the
 root README for user-facing behavior.
 
 Plain `list` is rendered internally only in ordinary repositories;
 every other case falls back to native `git worktree list` (see the
 root README for the fallback conditions). A patched index is synced
 in the background and waited for before a successful `add` returns;
-a sync error fails the add. Fan-out is capped: clone and
-index-verification workers at 4, and seeded `add` limits
-`GOMAXPROCS` to 3 unless `GOMAXPROCS` is already set.
+a sync error fails the add. Fan-out caps differ by path: per-file clone and
+index-verification workers are capped at 4, and seeded `add` sets
+`GOMAXPROCS` to 4 when more than 3 CPUs are available and `GOMAXPROCS` is
+unset. Qualification, size, and prune evaluation instead fan out at
+`GOMAXPROCS*2` or `NumCPU` workers, bounded by job count.
 
 | Package | Responsibility |
 |---|---|
@@ -30,7 +37,7 @@ index-verification workers at 4, and seeded `add` limits
 | `policy` | Doctor probe, strict mode, and preflight. `Inspect` reports git version, source/destination filesystem names, reflink probe results, strict state, and warnings. `Blocked` checks only qualified tracked paths and their ancestors for darwin immutable flags (`UF_IMMUTABLE`/`SF_IMMUTABLE`) and owner-unwritable directories; strict mode refuses on the resulting warnings. |
 | `seed` | Qualification and the seeding sequence: strict probe and preflight before creation, locked `--no-checkout` add, `read-tree HEAD` (forced index v2), clone qualified files (skipping preflight-blocked files in non-strict mode), index stat patch with parallel content-hash verification against index object ids or `--really-refresh` fallback (`coworktree.fastIndex`, default on and forced off after any clone error or when `core.autocrlf`/`core.eol` conversion config is set; `--no-fast-index` per add; SHA-256, v4, and Windows always refresh; mismatched files are removed so reset restores HEAD), `reset --hard HEAD`, payload placement, post-checkout hook, unlock. Only clean regular files with mode `100644`/`100755` are seeded. Dirty, symlink, gitlink, skip-worktree, assume-unchanged, and files with a non-`unspecified` `filter`, `ident`, `working-tree-encoding`, or `eol` attribute are left for `reset --hard`. Fatal reset/payload/hook failure removes the worktree and any branch created by the run. The combined report mode is `full copy` when tracked seeding or payload used a full copy. |
 | `cli` | Argument handling for `git coworktree`. Supports an exact `add` subset (`-b`, `-B`, `--detach`, `-f`, `--force`, `--strict`, `--no-fast-index`, `--`, path, optional commit), `doctor [path]`, exact `list --sizes`, `prune` dry-run extensions, `claude-worktree-create`, and `completion bash\|zsh\|fish`. Everything else passes through to native `git worktree`: abbreviated or unknown flags, `--lock`, `--no-checkout`, `--orphan`, `GIT_INDEX_FILE`, active sparse-checkout, and git below 2.36. Unix passthrough replaces the process with `syscall.Exec`; Windows runs a child process and returns its exit code. |
-| `lifecycle` | `list --sizes` rows from `worktree list --porcelain -z` with per-tree apparent bytes (`st_size`) and disk bytes (`st_blocks*512` on unix, apparent size on Windows), excluding each worktree's root `.git` entry. `prune` dry-run extensions (`--older-than`, `--merged`, `--max-size`) print candidates, dirty refusals, and exclusions and remove nothing; without an extension flag, prune passes through to native git. |
+| `lifecycle` | `list --sizes` rows from `worktree list --porcelain -z` with per-tree apparent bytes (`st_size`) and disk bytes (`st_blocks*512` on unix, apparent size on Windows), excluding each worktree's root `.git` entry. `prune` dry-run extensions (`--older-than`, `--merged`, `--max-size`) print candidates, refusals (missing, locked, or dirty worktrees), and exclusions with apparent and disk byte columns, and remove nothing; without an extension flag, prune passes through to native git. |
 | `hook` | Claude `WorktreeCreate` adapter (`claude-worktree-create`). Reads stdin JSON (common fields plus `name` slug), creates `REPO/.claude/worktrees/NAME` on branch `worktree-NAME` at `HEAD` through `seed.Add` (payload policy included), logs to stderr, and prints the destination path as the last non-empty stdout line. Invalid JSON, invalid slug, or a symlinked path component exits nonzero with no path printed. |
 
 ## Report format

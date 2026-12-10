@@ -6,9 +6,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"coworktree/internal/engine"
 	"coworktree/internal/gitx"
@@ -54,7 +56,8 @@ func Blocked(repoRoot string, qualified []string) (map[string]bool, map[string]b
 	}
 	checkDir(".", rootInfo)
 	checked := map[string]bool{".": true}
-	for _, rel := range qualified {
+	fileInfos, fileErrs := parallelLstats(repoRoot, qualified)
+	for idx, rel := range qualified {
 		parts := strings.Split(rel, "/")
 		for i := range parts {
 			if i == 0 {
@@ -72,7 +75,7 @@ func Blocked(repoRoot string, qualified []string) (map[string]bool, map[string]b
 			}
 			checkDir(dirRel, info)
 		}
-		info, err := os.Lstat(filepath.Join(repoRoot, filepath.FromSlash(rel)))
+		info, err := fileInfos[idx], fileErrs[idx]
 		if err != nil {
 			warnings = append(warnings, fmt.Sprintf("cannot inspect source path: %s", rel))
 			continue
@@ -87,6 +90,50 @@ func Blocked(repoRoot string, qualified []string) (map[string]bool, map[string]b
 		}
 	}
 	return files, dirs, warnings, nil
+}
+
+func parallelLstats(root string, rels []string) ([]os.FileInfo, []error) {
+	infos := make([]os.FileInfo, len(rels))
+	errs := make([]error, len(rels))
+	run := func(i int) {
+		infos[i], errs[i] = os.Lstat(filepath.Join(root, filepath.FromSlash(rels[i])))
+	}
+	if len(rels) < 64 {
+		for i := range rels {
+			run(i)
+		}
+		return infos, errs
+	}
+	workers := runtime.GOMAXPROCS(0) * 2
+	if workers > len(rels) {
+		workers = len(rels)
+	}
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				i := int(next.Add(1) - 1)
+				if i >= len(rels) {
+					return
+				}
+				run(i)
+			}
+		}()
+	}
+	wg.Wait()
+	return infos, errs
+}
+
+func parallelRegular(root string, rels []string) []bool {
+	infos, errs := parallelLstats(root, rels)
+	ok := make([]bool, len(rels))
+	for i := range rels {
+		ok[i] = errs[i] == nil && infos[i].Mode().IsRegular()
+	}
+	return ok
 }
 
 func Qualified(ctx context.Context, repo gitx.Repo, srcRoot string) ([]string, error) {
@@ -110,7 +157,7 @@ func Qualified(ctx context.Context, repo gitx.Repo, srcRoot string) ([]string, e
 			return nil, err
 		}
 	}
-	var candidates []string
+	var checked []string
 	for path, mode := range modes {
 		if mode != "100644" && mode != "100755" {
 			continue
@@ -127,16 +174,29 @@ func Qualified(ctx context.Context, repo gitx.Repo, srcRoot string) ([]string, e
 		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			continue
 		}
-		info, err := os.Lstat(full)
-		if err != nil || !info.Mode().IsRegular() {
-			continue
+		checked = append(checked, path)
+	}
+	regular := parallelRegular(srcRoot, checked)
+	var candidates []string
+	for i, path := range checked {
+		if regular[i] {
+			candidates = append(candidates, path)
 		}
-		candidates = append(candidates, path)
 	}
 	sort.Strings(candidates)
-	attrs, err := repo.CheckAttrs(ctx, candidates)
-	if err != nil {
-		return nil, err
+	var deleted []string
+	for path, xy := range dirty {
+		if strings.Contains(xy, "D") {
+			deleted = append(deleted, path)
+		}
+	}
+	var attrs map[string]map[string]string
+	if !repo.AttrsProvablyEmpty(srcRoot, candidates, deleted) {
+		var err error
+		attrs, err = repo.CheckAttrs(ctx, candidates)
+		if err != nil {
+			return nil, err
+		}
 	}
 	var rels []string
 	for _, path := range candidates {

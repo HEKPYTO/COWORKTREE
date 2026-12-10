@@ -16,7 +16,7 @@
 - Case-collision refusal. An add stops before creating a worktree when tracked paths collide on a case-insensitive filesystem.
 - Supported `add` flags: `-b`, `-B`, `--detach`, `-f`, `--force`, `--strict`, `--no-fast-index`, an optional commit, and a path. Other flags and subcommands pass through to native git.
 - Payload handling. Files ignored by `.gitignore` and listed in `.worktreeinclude` are copied in. Python venvs are rebuilt with `uv sync` when `uv` is on `PATH`, never transplanted.
-- Inspection and recovery. `list --sizes` adds per-tree disk use. `prune --dry-run` reports candidates without removing them. `doctor [path]` reports git version, filesystems, and strict state. The next add reclaims a destination left locked by a hard kill.
+- Inspection and recovery. `list --sizes` adds per-tree disk use. `prune --dry-run` reports candidates without removing them. `doctor [path]` reports git version, filesystems, and strict state. The next add reclaims a destination left locked by a hard kill, unless its seeding marker is torn or invalid, in which case reclaim leaves it untouched.
 - Verification workflows. CI runs runtime tests on macOS, Linux ext4, btrfs, XFS, Windows NTFS, and Windows ReFS, plus release asset verification on six platform runners. The jobs fail instead of skipping when a filesystem is unavailable.
 
 Shell completions for bash, zsh, and fish are included, along with a Claude `WorktreeCreate` hook adapter (`claude-worktree-create`).
