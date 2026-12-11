@@ -58,7 +58,7 @@ Seventeen of 60 metric cells lose. `deep` and `200k` pass all five median gates;
 
 Bold values mark the lowest ratio in each metric column. `Losses` counts median ratios above 1.0 in that scenario. The default disk loss is 159744 bytes against 61440 for oracle; the small-repository disk losses are 8 KiB to 20 KiB; the concurrent disk loss is 6615040 against 4120576 bytes.
 
-### Local paired results, 2026-12-09
+### Latest paired results
 
 Local darwin/arm64, 8 cores, APFS, Git 2.56.1, Go 1.27.4, paired ours-versus-oracle on the same generated fixtures as the hosted default and scale scenarios above. Default ran 30 paired rounds after 5 warmups; scale ran 10 paired rounds after 2 warmups. Side order was counterbalanced, each run used a fresh destination and branch, and the harness verified clean status, file counts, and content hashes per add (protocol in [`bench/README.md`](bench/README.md)). One-minute load was 3.94 before the default run and 4.35 after; scale load rose from 4.13 to 7.64 during its run, so scale ran under rising external load. Lower is better; `Pass` means every median ratio is at or below 1.0.
 
