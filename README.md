@@ -37,37 +37,14 @@ git -C ../wt-feature status
 
 ## Results
 
-Paired ours-versus-oracle ratios on a hosted macOS CI runner: Apple M1 (Virtual), 3 cores, 8 GB, macOS 15.8.2, APFS, Git 2.56.1, Go 1.27.4. Raw JSON and logs are in [run 48239672524](https://github.com/HEKPYTO/GIT-COWORKTREE/actions/runs/48239672524). Lower is better; a value above 1.0 is a loss. The runner gate waited for one-minute load below 3.0 before the build and before timing. Recorded one-minute loads range from 3.02 to 5.60, so this is a hosted virtual runner, not a quiet physical host.
-
-Seventeen of 60 metric cells lose. `deep` and `200k` pass all five median gates; the other ten scenarios lose at least one median. The release makes no all-scenario or all-metric claim. The complete loss table, absolute medians, intervals, and protocol are in [`bench/README.md`](bench/README.md).
-
-| Scenario | Rounds | Wall | Peak RSS | Cold list | Warm list | Disk df | Losses |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| Default 300/4000 | 10 | 0.9660 | 0.9838 | 0.7901 | 0.6486 | 2.0505 | 1 |
-| 20k/40k x 512B | 3 | 1.1786 | 0.7524 | 0.9553 | 0.6008 | **0.9953** | 1 |
-| 20k/40k x 4KiB | 3 | 1.0942 | 0.7218 | 0.8365 | 0.6537 | 0.9995 | 1 |
-| Deep 2k/4k, depth 8 | 3 | 0.8593 | 0.8385 | 0.6221 | 0.6752 | 0.9961 | 0 |
-| Concurrent 1k/2k, 8 adds | 3 | 1.0114 | 0.9006 | 0.7020 | 0.7250 | 1.6173 | 2 |
-| Size 0B | 3 | 0.9172 | 1.1055 | 0.6360 | 0.6280 | 1.3333 | 2 |
-| Size 1B | 3 | 0.8807 | 1.0619 | 0.6649 | 0.6312 | 1.4444 | 2 |
-| Size 4KiB | 3 | 0.7858 | 1.1021 | 0.6308 | 0.6355 | 1.5556 | 2 |
-| Size 128KiB | 3 | 0.8619 | 1.0762 | 0.5915 | 0.6034 | 1.4444 | 2 |
-| Size 1MiB | 3 | **0.7501** | 1.1402 | 0.7442 | 0.6672 | 1.2222 | 2 |
-| Mixed size matrix | 3 | 0.8477 | 1.0991 | **0.5415** | 0.6378 | 1.3333 | 2 |
-| 200k paths, 1 B | 3 | 0.9624 | **0.5413** | 0.9272 | 0.7112 | 0.9989 | 0 |
-
-Bold values mark the lowest ratio in each metric column. `Losses` counts median ratios above 1.0 in that scenario. The default disk loss is 159744 bytes against 61440 for oracle; the small-repository disk losses are 8 KiB to 20 KiB; the concurrent disk loss is 6615040 against 4120576 bytes.
-
-### Latest paired results
-
-Local darwin/arm64, 8 cores, APFS, Git 2.56.1, Go 1.27.4, paired ours-versus-oracle on the same generated fixtures as the hosted default and scale scenarios above. Default ran 30 paired rounds after 5 warmups; scale ran 10 paired rounds after 2 warmups. Side order was counterbalanced, each run used a fresh destination and branch, and the harness verified clean status, file counts, and content hashes per add (protocol in [`bench/README.md`](bench/README.md)). One-minute load was 3.94 before the default run and 4.35 after; scale load rose from 4.13 to 7.64 during its run, so scale ran under rising external load. Lower is better; `Pass` means every median ratio is at or below 1.0.
+Paired ours-versus-oracle ratios on a local darwin/arm64 host: 8 cores, APFS, Git 2.56.1, Go 1.27.4. Default ran 30 paired rounds after 5 warmups; scale ran 10 paired rounds after 2 warmups. Side order was counterbalanced, each run used a fresh destination and branch, and the harness verified clean status, file counts, and content hashes per add. One-minute load was 3.94 before the default run and 4.35 after; scale load rose from 4.13 to 7.64 during its run, so scale ran under rising external load. Lower is better; `Pass` means every median ratio is at or below 1.0. Fixtures, protocol, reproduce commands, and the complete campaign loss table are in [`bench/README.md`](bench/README.md).
 
 | Scenario | Rounds | Wall | Peak RSS | Cold list | Warm list | Disk df | Pass |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Default 300/4000 | 30 | **0.6540** | 0.9722 | **0.6509** | 0.6298 | **0.8434** | yes |
 | Scale 20k/40k x 512B | 10 | 0.6933 | **0.7659** | 0.6837 | **0.6228** | 0.9581 | yes |
 
-Bold values mark the lowest ratio in each column of this local table. Residual near-1 medians remain default peak RSS at 0.9722 and scale disk at 0.9581.
+Bold values mark the lowest ratio in each metric column. Residual near-1 medians remain default peak RSS at 0.9722 and scale disk at 0.9581.
 
 ## Development
 
